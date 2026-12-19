@@ -1072,20 +1072,28 @@
         <div class="row" style="margin-bottom: 10px;">
           <div class="field">
             <label for="startSelect">开始时间</label>
-            <select id="startSelect" onchange="loadAreas()"></select>
+            <select id="startSelect" onchange="onTimeChange()"></select>
           </div>
           <div class="field">
             <label for="endSelect">结束时间</label>
-            <select id="endSelect" onchange="loadAreas()"></select>
+            <select id="endSelect" onchange="onTimeChange()"></select>
           </div>
+        </div>
+
+        <div class="row" style="margin-bottom:10px;">
+          <span class="hint" id="durationHint" style="margin:0;">预约时长：--</span>
         </div>
 
         <div class="row">
           <span style="font-size:12px;color:var(--muted);">快捷时段：</span>
-          <button class="preset-pill" onclick="applyPreset('tomorrow','08:00','22:00')">明天全天 08:00-22:00</button>
-          <button class="preset-pill" onclick="applyPreset('tomorrow','07:30','12:00')">明天上午 07:30-12:00</button>
-          <button class="preset-pill" onclick="applyPreset('tomorrow','08:00','14:00')">周五 08:00-14:00</button>
+          <button class="preset-pill" onclick="applyPreset('tomorrow','07:30','22:00')">明天全天 07:30-22:00</button>
+          <button class="preset-pill" onclick="applyPreset('tomorrow','08:00','22:00')">明天 08:00-22:00</button>
+          <button class="preset-pill" onclick="applyPreset('tomorrow','07:30','12:00')">明天上午</button>
+          <button class="preset-pill" onclick="applyPreset('tomorrow','08:00','14:00')">周五半天</button>
           <button class="preset-pill" onclick="applyPreset('today','now','22:00')">今天现在-22:00</button>
+        </div>
+        <div class="hint" style="margin-top:10px;">
+          开放 07:30-22:00，步长 30 分钟，单次最长 14.5 小时；次日座位每天 18:00 开放预约。
         </div>
       </div>
 
@@ -1464,6 +1472,38 @@
       startSel.value = (prevStart && [...startSel.options].some(o => o.value === prevStart))
         ? prevStart : (includeNow ? 'now' : '08:00');
       endSel.value = [...endSel.options].some(o => o.value === prevEnd) ? prevEnd : '22:00';
+    }
+
+    function parseHHMM(s) {
+      const m = /^(\d{1,2}):(\d{2})$/.exec(String(s || ''));
+      return m ? (parseInt(m[1], 10) * 60 + parseInt(m[2], 10)) : null;
+    }
+
+    function updateDurationHint() {
+      const start = document.getElementById('startSelect').value;
+      const end = document.getElementById('endSelect').value;
+      const hint = document.getElementById('durationHint');
+      if (!hint) return;
+      if (start === 'now') {
+        hint.textContent = '预约时长：从现在起至所选结束时间';
+        hint.style.color = '';
+      } else {
+        const a = parseHHMM(start), b = parseHHMM(end);
+        if (a !== null && b !== null && b > a) {
+          const mins = b - a;
+          const h = Math.floor(mins / 60), m = mins % 60;
+          hint.textContent = `预约时长：${h} 小时${m ? ' ' + m + ' 分钟' : ''}（${mins} 分钟）`;
+          hint.style.color = mins > 870 ? 'var(--red)' : '';
+        } else {
+          hint.textContent = '预约时长：结束时间需晚于开始时间';
+          hint.style.color = 'var(--red)';
+        }
+      }
+    }
+
+    function onTimeChange() {
+      updateDurationHint();
+      loadAreas();
     }
 
     function setDateMode(mode) {
@@ -1855,6 +1895,7 @@
       const date = document.getElementById('dateInput').value || tomorrowStr();
       const start = document.getElementById('startSelect').value || '08:00';
       const end = document.getElementById('endSelect').value || '22:00';
+      updateDurationHint();
       try {
         const res = await fetch(`/api/areas?date=${encodeURIComponent(date)}&start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`);
         const data = await res.json();

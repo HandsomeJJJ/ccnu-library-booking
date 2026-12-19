@@ -58,7 +58,8 @@ MAIN_BUILDING_NAME = "主馆图书馆"
 OPEN_MINUTE = 450    # 07:30
 CLOSE_MINUTE = 1320  # 22:00
 STEP_MINUTE = 30
-MAX_DURATION_MINUTE = 840  # 14 小时
+# 单次预约时长上限 = 开馆 07:30 ~ 闭馆 22:00（官网实测该跨度可用）
+MAX_DURATION_MINUTE = CLOSE_MINUTE - OPEN_MINUTE  # 870 分钟 = 14.5 小时
 
 
 @dataclass(frozen=True)
@@ -159,6 +160,27 @@ def parse_time_to_minute(time_str: str, allow_now: bool = True) -> int:
     if not (0 <= hh <= 23 and 0 <= mm <= 59):
         raise ValueError(f"时间超出范围: '{time_str}'")
     return hh * 60 + mm
+
+
+def parse_at_time(time_str: str, now: Optional[dt.datetime] = None) -> dt.datetime:
+    """解析开抢时刻 HH:MM / HH:MM:SS，返回当天对应 datetime。
+
+    带完整校验：非数字、字段数错误、时分秒越界都会给出明确中文提示。
+    """
+    s = str(time_str or "").strip()
+    parts = s.split(":")
+    if len(parts) not in (2, 3):
+        raise ValueError(f"开抢时间格式应为 HH:MM 或 HH:MM:SS（如 18:00:00），收到 '{s}'")
+    try:
+        nums = [int(p.strip()) for p in parts]
+    except ValueError as exc:
+        raise ValueError(f"开抢时间含非数字字段: '{s}'") from exc
+    hh, mm = nums[0], nums[1]
+    ss = nums[2] if len(nums) == 3 else 0
+    if not (0 <= hh <= 23 and 0 <= mm <= 59 and 0 <= ss <= 59):
+        raise ValueError(f"开抢时间超出范围: '{s}'（时 0-23，分/秒 0-59）")
+    base = now or dt.datetime.now()
+    return base.replace(hour=hh, minute=mm, second=ss, microsecond=0)
 
 
 RESERVATION_STATUS_MAP: Dict[str, str] = {
@@ -904,17 +926,8 @@ def cmd_snipe(args: argparse.Namespace, cfg: Dict[str, Any]) -> None:
     preferred_seats = args.prefer or cfg.get("preferred_seats") or []
     excluded_seats = args.exclude or cfg.get("excluded_seats") or []
 
-    # 解析开抢时刻
-    at_str = args.at.strip()
-    now = dt.datetime.now()
-    parts = [int(x) for x in at_str.split(":")]
-    if len(parts) == 2:
-        hh, mm, ss = parts[0], parts[1], 0
-    elif len(parts) == 3:
-        hh, mm, ss = parts[0], parts[1], parts[2]
-    else:
-        raise ValueError(f"无效的开抢时间 '{at_str}'，请使用 HH:MM 或 HH:MM:SS，例如 18:00:00")
-    target_dt = now.replace(hour=hh, minute=mm, second=ss, microsecond=0)
+    # 解析开抢时刻（统一校验）
+    target_dt = parse_at_time(args.at)
 
     log("================ 定时抢座任务已创建 ================")
     log(f"预约日期: {make_date} | 时间段: {format_minute(start_min)} - {format_minute(end_min)}")

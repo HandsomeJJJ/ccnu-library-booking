@@ -379,16 +379,7 @@ class BookingTaskManager:
 
             target_dt: Optional[dt.datetime] = None
             if is_snipe:
-                at_str = str(params.get("at", "18:00:00")).strip()
-                parts = [int(x) for x in at_str.split(":")]
-                if len(parts) == 2:
-                    hh, mm, ss = parts[0], parts[1], 0
-                elif len(parts) == 3:
-                    hh, mm, ss = parts[0], parts[1], parts[2]
-                else:
-                    raise ValueError("开抢时间格式应为 HH:MM 或 HH:MM:SS，例如 18:00:00")
-                now = dt.datetime.now()
-                target_dt = now.replace(hour=hh, minute=mm, second=ss, microsecond=0)
+                target_dt = core.parse_at_time(params.get("at", "18:00:00"))
 
             self._stop_event.clear()
             self.clear_logs()
@@ -1169,7 +1160,10 @@ class BookingTaskManager:
             self.summary = msg
             self.target_ts = None
             self.seat_start_mono = None
-        self.add_log(msg, level)
+            # 抢座/蹲点 worker 成功时已记录过同一条消息，避免重复刷屏
+            already_logged = bool(self.logs and self.logs[-1].get("msg") == msg)
+        if not already_logged:
+            self.add_log(msg, level)
 
 
 manager = BookingTaskManager()
