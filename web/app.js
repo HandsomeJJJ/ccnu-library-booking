@@ -1,0 +1,1273 @@
+/* ==================== 核心状态、工具函数与模式切换 ==================== */
+
+      let allAreas = [];
+      let selectedAliases = [];
+      let savedAccounts = [];
+      let activeUsername = '';
+      let currentCampus = 'nanhu';
+      let currentTargetTs = null;
+      let lastStatus = 'idle';
+
+      function fmtDate(d) {
+        return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+      }
+      function todayStr() {
+        return fmtDate(new Date());
+      }
+      function tomorrowStr() {
+        const d = new Date();
+        d.setDate(d.getDate() + 1);
+        return fmtDate(d);
+      }
+
+      function escapeHtml(s) {
+        return String(s == null ? '' : s)
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;');
+      }
+
+      // 生成可安全嵌入双引号 onclick 属性的 JS 字符串参数表达式
+      function encodedArg(value) {
+        const encoded = encodeURIComponent(String(value == null ? '' : value)).replace(
+          /'/g,
+          '%27'
+        );
+        return `decodeURIComponent('${encoded}')`;
+      }
+
+      function showToast(msg) {
+        const el = document.getElementById('toast');
+        el.textContent = msg;
+        el.classList.add('show');
+        clearTimeout(el._t);
+        el._t = setTimeout(() => el.classList.remove('show'), 2800);
+      }
+
+      function playSuccessChime() {
+        try {
+          const ctx = new (window.AudioContext || window.webkitAudioContext)();
+          [523.25, 659.25, 783.99].forEach((freq, idx) => {
+            const osc = ctx.createOscillator();
+            const gain = ctx.createGain();
+            osc.type = 'sine';
+            osc.frequency.value = freq;
+            gain.gain.setValueAtTime(0.08, ctx.currentTime + idx * 0.12);
+            gain.gain.exponentialRampToValueAtTime(
+              0.001,
+              ctx.currentTime + idx * 0.12 + 0.28
+            );
+            osc.connect(gain);
+            gain.connect(ctx.destination);
+            osc.start(ctx.currentTime + idx * 0.12);
+            osc.stop(ctx.currentTime + idx * 0.12 + 0.3);
+          });
+        } catch (_) {}
+      }
+
+      let currentMode = 'snipe';
+
+      function switchMode(mode) {
+        currentMode = mode || 'snipe';
+        const tabs = { snipe: 'tabSnipe', book: 'tabBook', watch: 'tabWatch' };
+        const panels = {
+          snipe: 'panelSnipe',
+          book: 'panelBook',
+          watch: 'panelWatch',
+        };
+        Object.keys(tabs).forEach((m) => {
+          const tab = document.getElementById(tabs[m]);
+          const panel = document.getElementById(panels[m]);
+          if (tab) tab.classList.toggle('active', m === currentMode);
+          if (panel) panel.style.display = m === currentMode ? 'block' : 'none';
+        });
+      }
+
+      function applySnipePreset(name) {
+        ['spStd', 'spFast'].forEach((id) =>
+          document.getElementById(id).classList.remove('active')
+        );
+        if (name === 'std') {
+          document.getElementById('spStd').classList.add('active');
+          document.getElementById('seatTimeoutInput').value = 2;
+          document.getElementById('totalDurationInput').value = 120;
+          document.getElementById('intervalInput').value = 0.05;
+          document.getElementById('reqTimeoutInput').value = 2;
+        } else {
+          document.getElementById('spFast').classList.add('active');
+          document.getElementById('seatTimeoutInput').value = 3;
+          document.getElementById('totalDurationInput').value = 120;
+          document.getElementById('intervalInput').value = 0.1;
+          document.getElementById('reqTimeoutInput').value = 2.5;
+        }
+      }
+
+      function populateTimeSelects(includeNow) {
+        const startSel = document.getElementById('startSelect');
+        const endSel = document.getElementById('endSelect');
+        const prevStart = startSel.value;
+        const prevEnd = endSel.value || '22:00';
+
+        startSel.innerHTML = '';
+        if (includeNow) {
+          const opt = document.createElement('option');
+          opt.value = 'now';
+          opt.textContent = '现在 (now)';
+          startSel.appendChild(opt);
+        }
+        for (let m = 450; m <= 1290; m += 30) {
+          const label = `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+          const opt = document.createElement('option');
+          opt.value = label;
+          opt.textContent = label;
+          startSel.appendChild(opt);
+        }
+        endSel.innerHTML = '';
+        for (let m = 480; m <= 1320; m += 30) {
+          const label = `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+          const opt = document.createElement('option');
+          opt.value = label;
+          opt.textContent = label;
+          endSel.appendChild(opt);
+        }
+
+        startSel.value =
+          prevStart && [...startSel.options].some((o) => o.value === prevStart)
+            ? prevStart
+            : includeNow
+              ? 'now'
+              : '08:00';
+        endSel.value = [...endSel.options].some((o) => o.value === prevEnd)
+          ? prevEnd
+          : '22:00';
+      }
+
+      function parseHHMM(s) {
+        const m = /^(\d{1,2}):(\d{2})$/.exec(String(s || ''));
+        return m ? parseInt(m[1], 10) * 60 + parseInt(m[2], 10) : null;
+      }
+
+      function updateDurationHint() {
+        const start = document.getElementById('startSelect').value;
+        const end = document.getElementById('endSelect').value;
+        const hint = document.getElementById('durationHint');
+        if (!hint) return;
+        if (start === 'now') {
+          hint.textContent = '预约时长：从现在起至所选结束时间';
+          hint.style.color = '';
+        } else {
+          const a = parseHHMM(start),
+            b = parseHHMM(end);
+          if (a !== null && b !== null && b > a) {
+            const mins = b - a;
+            const h = Math.floor(mins / 60),
+              m = mins % 60;
+            hint.textContent = `预约时长：${h} 小时${m ? ' ' + m + ' 分钟' : ''}（${mins} 分钟）`;
+            hint.style.color = mins > 870 ? 'var(--red)' : '';
+          } else {
+            hint.textContent = '预约时长：结束时间需晚于开始时间';
+            hint.style.color = 'var(--red)';
+          }
+        }
+      }
+
+      function onTimeChange() {
+        updateDurationHint();
+        loadAreas();
+      }
+
+      function setDateMode(mode) {
+        const dateInput = document.getElementById('dateInput');
+        const isToday = mode === 'today';
+        dateInput.value = isToday ? todayStr() : tomorrowStr();
+        document
+          .getElementById('pillToday')
+          .classList.toggle('active', isToday);
+        document
+          .getElementById('pillTomorrow')
+          .classList.toggle('active', !isToday);
+        populateTimeSelects(isToday);
+        document.getElementById('startSelect').value = isToday
+          ? 'now'
+          : '08:00';
+        loadAreas();
+      }
+
+      function onCustomDateChange() {
+        const val = document.getElementById('dateInput').value;
+        const isToday = val === todayStr();
+        document
+          .getElementById('pillToday')
+          .classList.toggle('active', isToday);
+        document
+          .getElementById('pillTomorrow')
+          .classList.toggle('active', val === tomorrowStr());
+        populateTimeSelects(isToday);
+        loadAreas();
+      }
+
+      function applyPreset(dateMode, start, end) {
+        const isToday = dateMode === 'today';
+        document.getElementById('dateInput').value = isToday
+          ? todayStr()
+          : tomorrowStr();
+        document
+          .getElementById('pillToday')
+          .classList.toggle('active', isToday);
+        document
+          .getElementById('pillTomorrow')
+          .classList.toggle('active', !isToday);
+        populateTimeSelects(isToday);
+        document.getElementById('startSelect').value = start;
+        document.getElementById('endSelect').value = end;
+        loadAreas();
+      }
+
+
+/* ==================== 区域选择、楼层导航与空位抽屉 ==================== */
+
+      function toggleArea(alias) {
+        const idx = selectedAliases.indexOf(alias);
+        if (idx >= 0) selectedAliases.splice(idx, 1);
+        else selectedAliases.push(alias);
+        renderAreas();
+      }
+
+      function clearSelectedAreas() {
+        selectedAliases = [];
+        renderAreas();
+      }
+
+      function switchCampus(campus) {
+        currentCampus = campus;
+        document
+          .getElementById('campusNanhu')
+          .classList.toggle('active', campus === 'nanhu');
+        document
+          .getElementById('campusMain')
+          .classList.toggle('active', campus === 'main');
+        document
+          .getElementById('campusAll')
+          .classList.toggle('active', campus === 'all');
+        renderAreas();
+      }
+
+      function renderPriorityQueue() {
+        const bar = document.getElementById('priorityQueueBar');
+        if (!selectedAliases.length) {
+          bar.innerHTML =
+            '<span style="color:var(--muted);">已选优先级：暂未选择（请点击下方区域卡片）</span>';
+          return;
+        }
+        const byAlias = Object.fromEntries(allAreas.map((a) => [a.alias, a]));
+        const chips = selectedAliases
+          .map((alias, idx) => {
+            const area = byAlias[alias];
+            let label = alias;
+            if (area) {
+              const prefix = area.campus === 'main' ? '主馆·' : '南湖·';
+              label =
+                prefix + area.name.replace('南湖分馆', '').replace('南湖', '');
+            }
+            return `<span class="queue-chip">${idx + 1}. ${escapeHtml(label)} <button onclick="toggleArea(${encodedArg(alias)})" title="移除">×</button></span>`;
+          })
+          .join('<span style="color:#94a3b8;">→</span>');
+        bar.innerHTML = `<span style="color:var(--muted);">已选优先级：</span>${chips}`;
+      }
+
+      function renderAreas() {
+        renderPriorityQueue();
+        const box = document.getElementById('areasContainer');
+        const visibleAreas =
+          currentCampus === 'all'
+            ? allAreas
+            : allAreas.filter((a) => (a.campus || 'nanhu') === currentCampus);
+        if (!visibleAreas.length) {
+          box.innerHTML = '<div class="hint">暂无区域数据</div>';
+          renderFloorNav([], []);
+          return;
+        }
+        const floors = [];
+        for (const a of visibleAreas) {
+          if (!floors.includes(a.floor)) floors.push(a.floor);
+        }
+        let html = '';
+        floors.forEach((fl, flIdx) => {
+          const list = visibleAreas.filter((a) => a.floor === fl);
+          if (!list.length) return;
+          html += `<div class="floor-group" data-floor-index="${flIdx}"><div class="floor-label">${escapeHtml(fl)}</div><div class="area-grid">`;
+          for (const a of list) {
+            const prio = selectedAliases.indexOf(a.alias);
+            const isSel = prio >= 0;
+            const freeVal = a.seat_free !== undefined ? a.seat_free : '-';
+            const freeNum = typeof freeVal === 'number' ? freeVal : 0;
+            const pct = a.seat_total
+              ? Math.min(100, Math.round((freeNum / a.seat_total) * 100))
+              : 0;
+            const freeCls = freeNum > 0 ? 'ok' : 'zero';
+            html += `
+            <div class="area-card ${isSel ? 'selected' : ''}" onclick="toggleArea(${encodedArg(a.alias)})">
+              <div class="area-top">
+                <span class="area-name">${escapeHtml(a.name)}</span>
+                ${isSel ? `<span class="priority-badge">优先 #${prio + 1}</span>` : ''}
+              </div>
+              <div class="occ-bar"><div class="occ-fill" style="width:${pct}%;"></div></div>
+              <div class="area-meta">
+                <span class="free-badge ${freeCls}">空闲 ${freeVal} / ${a.seat_total}</span>
+                <button class="btn btn-sm" onclick="event.stopPropagation(); openSeatDrawer(${encodedArg(a.room_id)}, ${encodedArg(a.name)})">看座位号</button>
+              </div>
+            </div>
+          `;
+          }
+          html += '</div></div>';
+        });
+        box.innerHTML = html;
+        renderFloorNav(floors, visibleAreas);
+      }
+
+      let floorList = [];
+      let activeFloorIndex = 0;
+
+      function floorShortLabel(floor, campus) {
+        const m = String(floor || '').match(/([一二三四五六七八九十]+楼)/);
+        const short = m ? m[1] : String(floor || '');
+        if (currentCampus === 'all')
+          return `${campus === 'main' ? '本部' : '南湖'}·${short}`;
+        return short;
+      }
+
+      function updateFloorNavActive() {
+        const nav = document.getElementById('floorNav');
+        if (!nav) return;
+        nav.querySelectorAll('.floor-btn').forEach((btn, i) => {
+          btn.classList.toggle('active', i === activeFloorIndex);
+        });
+      }
+
+      function renderFloorNav(floors, visibleAreas) {
+        const nav = document.getElementById('floorNav');
+        if (!nav) return;
+        floorList = (floors || []).slice();
+        if (!floorList.length) {
+          nav.innerHTML = '';
+          return;
+        }
+        activeFloorIndex = 0;
+        nav.innerHTML = floorList
+          .map((fl, i) => {
+            const sample = visibleAreas.find((a) => a.floor === fl);
+            return `<button type="button" class="floor-btn ${i === 0 ? 'active' : ''}" onclick="jumpToFloor(${i})">${escapeHtml(floorShortLabel(fl, sample ? sample.campus : 'nanhu'))}</button>`;
+          })
+          .join('');
+      }
+
+      function jumpToFloor(idx) {
+        const box = document.getElementById('areasContainer');
+        const group = box.querySelector(
+          `.floor-group[data-floor-index="${idx}"]`
+        );
+        if (!group) return;
+        activeFloorIndex = idx;
+        updateFloorNavActive();
+        const top =
+          group.getBoundingClientRect().top -
+          box.getBoundingClientRect().top +
+          box.scrollTop -
+          4;
+        box.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
+      }
+
+      let drawerSeats = [];
+      let drawerAreaName = '';
+
+      function renderSeatChips() {
+        const chips = document.getElementById('seatChips');
+        const onlyFree = document.getElementById('onlyFreeSeatsCheck').checked;
+        const list = onlyFree ? drawerSeats.filter((s) => s.free) : drawerSeats;
+        if (!drawerSeats.length) {
+          chips.innerHTML = '<span class="hint">该时间段暂无座位数据</span>';
+          return;
+        }
+        if (!list.length) {
+          chips.innerHTML = '<span class="hint">该时间段暂无空闲座位</span>';
+          return;
+        }
+        chips.innerHTML = list
+          .map(
+            (s) =>
+              `<button class="seat-chip ${s.free ? '' : 'taken'}" title="${s.free ? '空闲' : '已占用'}" onclick="onSeatChipClick(${encodedArg(s.label)})">${escapeHtml(s.label)}</button>`
+          )
+          .join('');
+      }
+
+      async function openSeatDrawer(roomId, areaName) {
+        const drawer = document.getElementById('seatDrawer');
+        const title = document.getElementById('seatDrawerTitle');
+        const chips = document.getElementById('seatChips');
+        drawerSeats = [];
+        drawerAreaName = areaName;
+        title.textContent = `${areaName} · 查询中...`;
+        chips.innerHTML = '';
+        drawer.classList.add('open');
+
+        const date = document.getElementById('dateInput').value;
+        const start = document.getElementById('startSelect').value;
+        const end = document.getElementById('endSelect').value;
+        try {
+          const res = await fetch(
+            `/api/seats?room_id=${encodeURIComponent(roomId)}&date=${encodeURIComponent(date)}&start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`
+          );
+          const data = await res.json();
+          if (!data.ok) throw new Error(data.error);
+          drawerSeats = (data.seats || []).map((s) => ({
+            id: s.id,
+            label: s.label,
+            free: s.free !== false,
+          }));
+          const total = data.total != null ? data.total : drawerSeats.length;
+          const freeCount =
+            data.free_count != null
+              ? data.free_count
+              : drawerSeats.filter((s) => s.free).length;
+          title.textContent = `${areaName} · 共 ${total} 座，空闲 ${freeCount} 个`;
+          renderSeatChips();
+        } catch (e) {
+          title.textContent = `${areaName} · 查询失败`;
+          chips.innerHTML = `<span class="hint" style="color:var(--red);">${escapeHtml(e.message)}</span>`;
+        }
+      }
+
+      function closeSeatDrawer() {
+        document.getElementById('seatDrawer').classList.remove('open');
+      }
+
+
+/* ==================== 多账户管理与座位偏好自动保存 ==================== */
+
+      function splitSeatCodes(value) {
+        return String(value || '')
+          .split(/[,，\s]+/)
+          .map((s) => s.trim())
+          .filter(Boolean);
+      }
+
+      function normalizeAccounts(list) {
+        return (list || []).map((a) => ({
+          username: a.username || '',
+          password: a.password || '',
+          label: a.label || a.username || '',
+          enabled: a.enabled !== false,
+          preferred_seats: Array.isArray(a.preferred_seats)
+            ? a.preferred_seats.slice()
+            : [],
+          excluded_seats: Array.isArray(a.excluded_seats)
+            ? a.excluded_seats.slice()
+            : [],
+        }));
+      }
+
+      function findSavedAccount(username) {
+        return savedAccounts.find((a) => a.username === username) || null;
+      }
+
+      function applyAccountPrefsToInputs(acc) {
+        const pref =
+          acc && Array.isArray(acc.preferred_seats) ? acc.preferred_seats : [];
+        const excl =
+          acc && Array.isArray(acc.excluded_seats) ? acc.excluded_seats : [];
+        document.getElementById('preferInput').value = pref.join(', ');
+        document.getElementById('excludeInput').value = excl.join(', ');
+      }
+
+      let prefsSaveTimer = null;
+
+      function schedulePrefsAutoSave() {
+        clearTimeout(prefsSaveTimer);
+        prefsSaveTimer = setTimeout(autoSaveAccountPrefs, 500);
+      }
+
+      async function autoSaveAccountPrefs() {
+        const hint = document.getElementById('prefsSaveHint');
+        if (!activeUsername) {
+          if (hint) hint.textContent = '暂无账号，添加账号后将自动保存座位偏好';
+          return;
+        }
+        const acc = findSavedAccount(activeUsername);
+        if (!acc) return;
+        const preferred = splitSeatCodes(
+          document.getElementById('preferInput').value
+        );
+        const excluded = splitSeatCodes(
+          document.getElementById('excludeInput').value
+        );
+        acc.preferred_seats = preferred.slice();
+        acc.excluded_seats = excluded.slice();
+        if (hint) hint.textContent = '保存中...';
+        try {
+          const res = await fetch('/api/account/prefs', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              username: activeUsername,
+              preferred_seats: preferred,
+              excluded_seats: excluded,
+            }),
+          });
+          const data = await res.json();
+          if (!data.ok) throw new Error(data.error || '保存失败');
+          if (hint)
+            hint.textContent = `已自动保存到账号：${acc.label || acc.username}`;
+        } catch (e) {
+          if (hint) hint.textContent = '自动保存失败';
+          showToast('座位偏好自动保存失败: ' + e.message);
+        }
+      }
+
+      function onSeatChipClick(label) {
+        const target =
+          document.querySelector('input[name="seatPickTarget"]:checked')
+            ?.value || 'prefer';
+        if (target === 'exclude') {
+          const input = document.getElementById('excludeInput');
+          const list = splitSeatCodes(input.value);
+          if (!list.includes(label)) list.push(label);
+          input.value = list.join(', ');
+          schedulePrefsAutoSave();
+          showToast(`已加入排除座位（永不选）：${label}`);
+          return;
+        }
+        addPreferredSeat(label);
+      }
+
+      function addPreferredSeat(label) {
+        const input = document.getElementById('preferInput');
+        const list = splitSeatCodes(input.value);
+        if (!list.includes(label)) list.push(label);
+        input.value = list.join(', ');
+        schedulePrefsAutoSave();
+        showToast(`已加入优先/备选座位：${label}`);
+      }
+
+      function renderAccountLists() {
+        const checkBox = document.getElementById('accountCheckList');
+        const manageBox = document.getElementById('accountsManageList');
+        if (!savedAccounts.length) {
+          checkBox.innerHTML =
+            '<span class="hint" style="margin:0;">暂无已保存账户，请点击右上角「+ 管理账户」添加</span>';
+          manageBox.innerHTML =
+            '<div class="hint" style="margin:0;">暂无已保存账户，请在下方填写学号和密码添加</div>';
+          return;
+        }
+        checkBox.innerHTML = savedAccounts
+          .map(
+            (a, idx) => `
+        <label class="acct-pill ${a.enabled ? 'checked' : ''}">
+          <input type="checkbox" ${a.enabled ? 'checked' : ''} onchange="toggleAccountEnabled(${idx}, this.checked)" />
+          <span>${escapeHtml(a.label && a.label !== a.username ? `${a.label} (${a.username})` : a.username)}</span>
+        </label>
+      `
+          )
+          .join('');
+        manageBox.innerHTML = savedAccounts
+          .map(
+            (a, idx) => `
+        <div class="acct-manage-row">
+          <span><strong>${escapeHtml(a.label || a.username)}</strong> <span style="color:var(--muted);">(${escapeHtml(a.username)})</span></span>
+          <button class="btn btn-sm btn-danger" onclick="removeAccount(${idx})">删除</button>
+        </div>
+      `
+          )
+          .join('');
+        renderAccountMenu();
+      }
+
+      function renderAccountMenu() {
+        const menu = document.getElementById('accountMenu');
+        if (!menu) return;
+        let html = '<div class="acct-menu-title">点击切换当前查看/主账户</div>';
+        if (!savedAccounts.length) {
+          html +=
+            '<div class="hint" style="padding:4px 8px 6px;margin:0;">暂无已保存账户</div>';
+        } else {
+          html += savedAccounts
+            .map((a) => {
+              const isAct = activeUsername && a.username === activeUsername;
+              const display =
+                a.label && a.label !== a.username
+                  ? `${a.label} (${a.username})`
+                  : a.username;
+              return `
+            <button type="button" class="acct-menu-item ${isAct ? 'active' : ''}" onclick="switchActiveAccount(${encodedArg(a.username)})">
+              <span>${escapeHtml(display)}</span>
+              <span>${isAct ? '✓' : ''}</span>
+            </button>
+          `;
+            })
+            .join('');
+        }
+        html += `
+        <div class="acct-menu-divider"></div>
+        <button type="button" class="acct-menu-item" onclick="closeAccountMenu(); openAccountManager();" style="color:var(--primary);font-weight:600;">
+          <span>+ 添加 / 管理账户</span>
+        </button>
+      `;
+        menu.innerHTML = html;
+      }
+
+      function toggleAccountMenu(e) {
+        if (e) e.stopPropagation();
+        renderAccountMenu();
+        document.getElementById('accountMenu').classList.toggle('open');
+      }
+
+      function closeAccountMenu() {
+        const menu = document.getElementById('accountMenu');
+        if (menu) menu.classList.remove('open');
+      }
+
+      document.addEventListener('click', (e) => {
+        const wrap = document.querySelector('.user-switcher');
+        if (wrap && !wrap.contains(e.target)) closeAccountMenu();
+      });
+
+      async function switchActiveAccount(username) {
+        closeAccountMenu();
+        // 切换前先把当前账号尚未落盘的座位偏好保存掉
+        if (prefsSaveTimer) {
+          clearTimeout(prefsSaveTimer);
+          prefsSaveTimer = null;
+          await autoSaveAccountPrefs();
+        }
+        const badge = document.getElementById('userBadge');
+        const prevText = badge.textContent;
+        badge.textContent = '切换中...';
+        try {
+          const res = await fetch('/api/account/switch', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ username }),
+          });
+          const data = await res.json();
+          if (!data.ok) throw new Error(data.error || '切换失败');
+          activeUsername = data.active_username || username;
+          const u = data.user || {};
+          badge.textContent = `${u.fullName || u.label || ''} (${u.username || username}) ▾`;
+          const acc = findSavedAccount(activeUsername);
+          if (acc) {
+            if (Array.isArray(u.preferred_seats))
+              acc.preferred_seats = u.preferred_seats.slice();
+            if (Array.isArray(u.excluded_seats))
+              acc.excluded_seats = u.excluded_seats.slice();
+            applyAccountPrefsToInputs(acc);
+          } else {
+            applyAccountPrefsToInputs({
+              preferred_seats: u.preferred_seats,
+              excluded_seats: u.excluded_seats,
+            });
+          }
+          const hint = document.getElementById('prefsSaveHint');
+          if (hint)
+            hint.textContent = `已自动保存到账号：${(acc && (acc.label || acc.username)) || activeUsername}`;
+          renderAccountMenu();
+          showToast(`已切换当前账户：${u.fullName || u.label || username}`);
+          await refreshAll();
+        } catch (e) {
+          badge.textContent = prevText;
+          showToast('切换账户失败: ' + e.message);
+        }
+      }
+
+      function toggleAccountEnabled(idx, checked) {
+        if (!savedAccounts[idx]) return;
+        savedAccounts[idx].enabled = !!checked;
+        renderAccountLists();
+        saveConfig(true);
+      }
+
+      function selectAllAccounts(flag) {
+        savedAccounts.forEach((a) => {
+          a.enabled = !!flag;
+        });
+        renderAccountLists();
+        saveConfig(true);
+      }
+
+      function openAccountManager() {
+        const details = document.getElementById('accountDetails');
+        details.open = true;
+        details.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        document.getElementById('newAccLabel').focus();
+      }
+
+      function collectPendingAccountFromInputs(requireBoth = false) {
+        const labelEl = document.getElementById('newAccLabel');
+        const userEl = document.getElementById('newAccUser');
+        const passEl = document.getElementById('newAccPass');
+        const label = labelEl.value.trim();
+        const username = userEl.value.trim();
+        const password = passEl.value;
+        if (!username && !password) {
+          if (requireBoth) {
+            showToast('请填写学号和密码');
+            return false;
+          }
+          return true;
+        }
+        if (!username || !password) {
+          showToast('请同时填写学号和密码');
+          return false;
+        }
+        const existing = savedAccounts.find((a) => a.username === username);
+        if (existing) {
+          existing.password = password;
+          existing.label = label || existing.label || username;
+          existing.enabled = true;
+        } else {
+          savedAccounts.push({
+            username,
+            password,
+            label: label || username,
+            enabled: true,
+            preferred_seats: [],
+            excluded_seats: [],
+          });
+        }
+        labelEl.value = '';
+        userEl.value = '';
+        passEl.value = '';
+        renderAccountLists();
+        return true;
+      }
+
+      async function addOrUpdateAccount() {
+        if (!collectPendingAccountFromInputs(true)) return;
+        await saveConfig(false);
+      }
+
+      async function removeAccount(idx) {
+        savedAccounts.splice(idx, 1);
+        renderAccountLists();
+        await saveConfig(false);
+      }
+
+      async function loadConfig() {
+        const res = await fetch('/api/config');
+        const data = await res.json();
+        if (!data.ok) return;
+        allAreas = data.areas || [];
+        resvStatusMap = data.reservation_status_map || {};
+        const cfg = data.config || {};
+        savedAccounts = normalizeAccounts(cfg.accounts);
+        activeUsername =
+          data.active_username ||
+          cfg.username ||
+          (savedAccounts[0] ? savedAccounts[0].username : '');
+        renderAccountLists();
+        const activeAcc =
+          savedAccounts.find((a) => a.username === activeUsername) ||
+          savedAccounts[0];
+        if (activeAcc) {
+          applyAccountPrefsToInputs(activeAcc);
+        } else {
+          applyAccountPrefsToInputs({
+            preferred_seats: cfg.preferred_seats || [],
+            excluded_seats: cfg.excluded_seats || [],
+          });
+        }
+        const prefsHint = document.getElementById('prefsSaveHint');
+        if (prefsHint) {
+          prefsHint.textContent = activeAcc
+            ? `优先 / 排除座位号自动保存到当前账号：${activeAcc.label || activeAcc.username}`
+            : '优先 / 排除座位号自动保存到当前账号';
+        }
+        selectedAliases = (
+          cfg.default_areas || ['2f-open', '2f-booth']
+        ).slice();
+        switchCampus(cfg.campus || 'nanhu');
+      }
+
+      async function saveConfig(silent = false) {
+        if (!silent) {
+          if (!collectPendingAccountFromInputs(false)) return;
+        }
+        const preferred = splitSeatCodes(
+          document.getElementById('preferInput').value
+        );
+        const excluded = splitSeatCodes(
+          document.getElementById('excludeInput').value
+        );
+        const activeAcc = findSavedAccount(activeUsername);
+        if (activeAcc) {
+          activeAcc.preferred_seats = preferred.slice();
+          activeAcc.excluded_seats = excluded.slice();
+        }
+        const payload = {
+          active_username: activeUsername,
+          accounts: savedAccounts,
+          campus: currentCampus,
+          default_areas: selectedAliases.length
+            ? selectedAliases
+            : ['2f-open', '2f-booth'],
+          preferred_seats: preferred,
+          excluded_seats: excluded,
+        };
+        try {
+          const res = await fetch('/api/config', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+          });
+          const data = await res.json();
+          if (data.ok) {
+            if (data.config && Array.isArray(data.config.accounts)) {
+              savedAccounts = normalizeAccounts(data.config.accounts);
+              renderAccountLists();
+            }
+            if (!silent) {
+              showToast(`配置已保存（共 ${savedAccounts.length} 个账户）`);
+              refreshAll();
+            }
+          } else {
+            showToast('保存失败: ' + (data.error || '未知错误'));
+          }
+        } catch (e) {
+          showToast('保存请求失败: ' + e.message);
+        }
+      }
+
+
+/* ==================== 预约记录、任务控制与实时日志 ==================== */
+
+      async function loadAreas() {
+        const date =
+          document.getElementById('dateInput').value || tomorrowStr();
+        const start = document.getElementById('startSelect').value || '08:00';
+        const end = document.getElementById('endSelect').value || '22:00';
+        updateDurationHint();
+        try {
+          const res = await fetch(
+            `/api/areas?date=${encodeURIComponent(date)}&start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`
+          );
+          const data = await res.json();
+          if (!data.ok) throw new Error(data.error);
+          allAreas = data.areas || [];
+          if (data.user && data.user.username) {
+            activeUsername = data.user.username;
+            document.getElementById('userBadge').textContent =
+              `${data.user.fullName || ''} (${data.user.username}) ▾`;
+            renderAccountMenu();
+          }
+          if (data.bookable_dates && data.bookable_dates.length) {
+            document.getElementById('openDatesHint').textContent =
+              `开放日期：${data.bookable_dates.join(' / ')}`;
+          }
+          renderAreas();
+        } catch (e) {
+          document.getElementById('userBadge').textContent =
+            '未连接（点击切换） ▾';
+          renderAccountMenu();
+          showToast('刷新空位失败: ' + e.message);
+        }
+      }
+
+      // 状态映射由后端 /api/config 下发（与 Python 端 RESERVATION_STATUS_MAP 同源）
+      let resvStatusMap = {};
+
+      function formatResvStatus(status) {
+        const raw = String(status || '').trim();
+        if (!raw) return '未知';
+        return resvStatusMap[raw.toUpperCase()] || raw;
+      }
+
+      // 与后端 ccnu/constants.py 中的状态集合保持一致
+      const IN_USE_STATUSES = new Set(['CHECK_IN', 'LEAVE_EARLY', 'AWAY']);
+      const ACTIVE_STATUSES = new Set(['RESERVE', ...IN_USE_STATUSES]);
+
+      function isResvInUse(item) {
+        if (!item) return false;
+        const status = String(item.status || '').trim().toUpperCase();
+        if (IN_USE_STATUSES.has(status)) return true;
+        if (status === 'RESERVE') return false;
+        return !!item.isSign;
+      }
+
+      async function loadStatus() {
+        const box = document.getElementById('statusContainer');
+        try {
+          const res = await fetch('/api/status');
+          const data = await res.json();
+          if (!data.ok) throw new Error(data.error);
+          let html = '';
+          if (data.current) {
+            const c = data.current;
+            const inUse =
+              data.current_in_use != null
+                ? !!data.current_in_use
+                : isResvInUse(c);
+            const actionLabel = inUse ? '结束使用' : '取消预约';
+            html += `
+            <div class="resv-item active">
+              <div class="resv-head">
+                <span>当前生效 · ${escapeHtml(c.roomName || c.location || '')} ${escapeHtml(c.seatLabel || '')}</span>
+                <button class="btn btn-sm btn-danger" onclick="endReservation(${encodedArg(c.id)})">${actionLabel}</button>
+              </div>
+              <div class="resv-sub">${escapeHtml(c.makeDateStr || '')} ${escapeHtml(c.makeBeginStr || '')}-${escapeHtml(c.makeEndStr || '')} · 状态: ${escapeHtml(formatResvStatus(c.status))}</div>
+            </div>
+          `;
+          } else {
+            html +=
+              '<div class="hint" style="margin-bottom:8px;">当前暂无生效中的预约</div>';
+          }
+          for (const item of (data.history || []).slice(0, 4)) {
+            if (data.current && item.id === data.current.id) continue;
+            const status = String(item.status || '').trim().toUpperCase();
+            const canAct =
+              ACTIVE_STATUSES.has(status) ||
+              (status !== 'RESERVE' && !!item.isSign);
+            const actionLabel = isResvInUse(item) ? '结束使用' : '取消预约';
+            html += `
+            <div class="resv-item">
+              <div class="resv-head">
+                <span>${escapeHtml(item.roomName || item.location || '')} ${escapeHtml(item.seatLabel || '')}</span>
+                <span style="display:inline-flex;align-items:center;gap:6px;">
+                  <span style="font-size:12px;color:var(--muted);">${escapeHtml(formatResvStatus(item.status))}</span>
+                  ${canAct ? `<button class="btn btn-sm btn-danger" onclick="endReservation(${encodedArg(item.id)})">${actionLabel}</button>` : ''}
+                </span>
+              </div>
+              <div class="resv-sub">${escapeHtml(item.makeDateStr || '')} ${escapeHtml(item.makeBeginStr || '')}-${escapeHtml(item.makeEndStr || '')}</div>
+            </div>
+          `;
+          }
+          box.innerHTML = html;
+        } catch (e) {
+          box.innerHTML = `<div class="hint" style="color:var(--red);">获取预约记录失败: ${escapeHtml(e.message)}</div>`;
+        }
+      }
+
+      async function endReservation(id) {
+        if (
+          !confirm(
+            '确定要结束/取消这条预约吗？使用中的座位会立即结束使用，未开始的预约会被取消。'
+          )
+        )
+          return;
+        try {
+          const res = await fetch('/api/reservation/end', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ id }),
+          });
+          const data = await res.json();
+          if (data.ok) {
+            showToast(data.message || '操作成功');
+            loadStatus();
+            loadAreas();
+          } else {
+            showToast('操作失败: ' + data.error);
+          }
+        } catch (e) {
+          showToast('请求失败: ' + e.message);
+        }
+      }
+
+      async function startTask(mode) {
+        mode = mode || 'snipe';
+        if (!selectedAliases.length) {
+          showToast('请至少选择一个图书馆区域');
+          return;
+        }
+        const pickedAccounts = savedAccounts
+          .filter((a) => a.enabled)
+          .map((a) => a.username);
+        if (!pickedAccounts.length) {
+          showToast('请至少勾选 1 个参战账户');
+          return;
+        }
+        const isSnipe = mode === 'snipe';
+        const isWatch = mode === 'watch';
+        const durId = isSnipe
+          ? 'totalDurationInput'
+          : isWatch
+            ? 'watchDurationInput'
+            : 'bookDuration';
+        const rawDur = document.getElementById(durId).value.trim();
+        const parsedDur =
+          rawDur === '' ? (isSnipe ? 120 : 0) : parseFloat(rawDur);
+        const endpoint = isSnipe
+          ? '/api/task/snipe'
+          : isWatch
+            ? '/api/task/watch'
+            : '/api/task/book';
+
+        const payload = {
+          accounts: pickedAccounts,
+          date: document.getElementById('dateInput').value,
+          start: document.getElementById('startSelect').value,
+          end: document.getElementById('endSelect').value,
+          areas: selectedAliases,
+          prefer: splitSeatCodes(document.getElementById('preferInput').value),
+          exclude: splitSeatCodes(
+            document.getElementById('excludeInput').value
+          ),
+          at:
+            document.getElementById('snipeTimeInput').value.trim() ||
+            '18:00:00',
+          total_duration: Number.isNaN(parsedDur)
+            ? isSnipe
+              ? 120
+              : 0
+            : parsedDur,
+          dry_run: document.getElementById('dryRunCheck').checked,
+        };
+
+        const readNumber = (id, fallback) =>
+          parseFloat(document.getElementById(id).value) || fallback;
+        if (isWatch) {
+          payload.watch_targets = splitSeatCodes(
+            document.getElementById('watchTargetInput').value
+          );
+        }
+        payload.seat_timeout = readNumber(
+          isSnipe ? 'seatTimeoutInput' : 'bookSeatTimeout',
+          2
+        );
+        payload.interval = readNumber(
+          isWatch ? 'watchIntervalInput' : 'intervalInput',
+          isWatch ? 3 : 0.05
+        );
+        payload.req_timeout = readNumber('reqTimeoutInput', 2);
+
+        const res = await fetch(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        const data = await res.json();
+        if (!data.ok) {
+          showToast('启动失败: ' + data.error);
+          return;
+        }
+        renderTaskState(data.state);
+        const label = isWatch ? '蹲点换座' : isSnipe ? '定时抢座' : '立即预约';
+        showToast(`${label}任务已启动`);
+      }
+
+      async function stopTask() {
+        const res = await fetch('/api/task/stop', {
+          method: 'POST',
+          body: '{}',
+        });
+        const data = await res.json();
+        if (data.ok) {
+          renderTaskState(data.state);
+          showToast('已停止当前任务');
+        }
+      }
+
+      function renderTaskState(st) {
+        if (lastStatus !== 'success' && st.status === 'success') {
+          playSuccessChime();
+          const okLabel = st.mode === 'watch' ? '蹲点换座成功' : '预约成功';
+          showToast(`${okLabel}！请查看右侧预约记录`);
+          loadStatus();
+        }
+        const wasBusy = lastStatus === 'waiting' || lastStatus === 'running';
+        const isBusyNow = st.status === 'waiting' || st.status === 'running';
+        if (
+          !wasBusy &&
+          isBusyNow &&
+          st.mode &&
+          ['snipe', 'book', 'watch'].includes(st.mode)
+        ) {
+          switchMode(st.mode);
+        }
+        lastStatus = st.status;
+
+        const tag = document.getElementById('taskStatusTag');
+        const runningLabel =
+          st.mode === 'watch'
+            ? '蹲点监控中'
+            : st.mode === 'snipe'
+              ? '高频抢座中'
+              : '立即预约中';
+        const map = {
+          idle: ['空闲', 'status-idle'],
+          waiting: ['定时等待中', 'status-waiting'],
+          running: [runningLabel, 'status-running'],
+          success: ['预约成功', 'status-success'],
+          failed: ['未成功', 'status-failed'],
+          stopped: ['已停止', 'status-stopped'],
+        };
+        const [label, cls] = map[st.status] || ['空闲', 'status-idle'];
+        tag.textContent = label;
+        tag.className = `status-tag ${cls}`;
+
+        const busy = st.status === 'waiting' || st.status === 'running';
+        ['btnBook', 'btnSnipe', 'btnWatch'].forEach((id) => {
+          const el = document.getElementById(id);
+          if (el) el.disabled = busy;
+        });
+        ['btnStopSnipe', 'btnStopBook', 'btnStopWatch'].forEach((id) => {
+          const el = document.getElementById(id);
+          if (el) el.disabled = !busy;
+        });
+
+        currentTargetTs = st.status === 'waiting' ? st.target_ts : null;
+        document.getElementById('countdownSummary').textContent =
+          st.summary || '';
+        updateCountdown();
+
+        // 实时遥测面板
+        const tele = st.telemetry || {};
+        const teleBox = document.getElementById('telemetryBox');
+        if (
+          st.status === 'running' ||
+          ((tele.attempt_count > 0 || tele.scan_count > 0) &&
+            st.status !== 'idle')
+        ) {
+          teleBox.classList.add('show');
+          const targetText = tele.current_seat
+            ? `当前锁定：${(tele.current_area || '').replace('南湖分馆', '')} · ${tele.current_seat}`
+            : `正在扫描空位（第 ${tele.scan_count || 0} 轮）...`;
+          document.getElementById('teleTarget').textContent = targetText;
+          document.getElementById('teleSeatTimer').textContent =
+            `${Number(tele.seat_elapsed || 0).toFixed(1)}s / ${Number(tele.seat_timeout || 2).toFixed(1)}s`;
+          const pct = tele.seat_timeout
+            ? Math.min(100, (tele.seat_elapsed / tele.seat_timeout) * 100)
+            : 0;
+          document.getElementById('teleProgress').style.width = `${pct}%`;
+          document.getElementById('teleTotalTime').textContent =
+            tele.total_duration && tele.total_duration > 0
+              ? `${Math.round(tele.total_elapsed || 0)}s / ${Math.round(tele.total_duration)}s`
+              : `${Math.round(tele.total_elapsed || 0)}s / 持续扫描`;
+          document.getElementById('teleAttempts').textContent =
+            `${tele.scan_count || 0} / ${tele.attempt_count || 0}`;
+          document.getElementById('teleSwitches').textContent =
+            tele.switched_count || 0;
+        } else {
+          teleBox.classList.remove('show');
+        }
+
+        const logBox = document.getElementById('logBox');
+        if (st.logs && st.logs.length) {
+          const atBottom =
+            logBox.scrollTop + logBox.clientHeight >= logBox.scrollHeight - 28;
+          logBox.innerHTML = st.logs
+            .map(
+              (item) =>
+                `<div class="log-line log-${item.level}"><span class="log-time">[${item.time}]</span>${escapeHtml(item.msg)}</div>`
+            )
+            .join('');
+          if (atBottom) logBox.scrollTop = logBox.scrollHeight;
+        }
+      }
+
+      function updateCountdown() {
+        const now = new Date();
+        document.getElementById('liveClock').textContent =
+          `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`;
+
+        const box = document.getElementById('countdownBox');
+        if (!currentTargetTs) {
+          box.classList.remove('show');
+          return;
+        }
+        const diff = Math.max(
+          0,
+          Math.floor(currentTargetTs - Date.now() / 1000)
+        );
+        const h = String(Math.floor(diff / 3600)).padStart(2, '0');
+        const m = String(Math.floor((diff % 3600) / 60)).padStart(2, '0');
+        const s = String(diff % 60).padStart(2, '0');
+        document.getElementById('countdownTime').textContent = `${h}:${m}:${s}`;
+        box.classList.add('show');
+      }
+
+      async function pollTaskState() {
+        try {
+          const res = await fetch('/api/task/state');
+          const data = await res.json();
+          if (data.ok) renderTaskState(data.state);
+        } catch (_) {}
+      }
+
+      async function shutdownServer() {
+        if (!confirm('确定要关闭本地预约助手服务吗？')) return;
+        try {
+          await fetch('/api/shutdown', { method: 'POST', body: '{}' });
+        } catch (_) {}
+        document.body.innerHTML =
+          '<div style="text-align:center;margin-top:120px;font-family:sans-serif;"><h2>服务已关闭</h2><p style="color:#64748b;">可关闭此页面，下次双击启动图标即可重新打开。</p></div>';
+      }
+
+      async function refreshAll() {
+        await Promise.all([loadAreas(), loadStatus(), pollTaskState()]);
+      }
+
+
+/* ==================== 初始化与轮询 ==================== */
+
+      let refresh18Timers = [];
+      function scheduleRefreshAt1800() {
+        refresh18Timers.forEach((t) => clearTimeout(t));
+        refresh18Timers = [];
+        const now = new Date();
+        const next = new Date(now);
+        next.setHours(18, 0, 0, 0);
+        if (next.getTime() <= now.getTime()) next.setDate(next.getDate() + 1);
+        const waitMs = Math.max(0, next.getTime() - now.getTime());
+        const fire = () => {
+          // 18:00 放票后立即刷新，并短重试覆盖服务端放票延迟
+          [150, 800, 2000].forEach((delay) => {
+            refresh18Timers.push(setTimeout(() => loadAreas(), delay));
+          });
+          // 安排次日 18:00 再次刷新
+          refresh18Timers.push(setTimeout(scheduleRefreshAt1800, 5000));
+        };
+        refresh18Timers.push(setTimeout(fire, waitMs));
+      }
+
+      async function init() {
+        ['preferInput', 'excludeInput'].forEach((id) => {
+          document
+            .getElementById(id)
+            .addEventListener('input', schedulePrefsAutoSave);
+        });
+        const areasBox = document.getElementById('areasContainer');
+        if (areasBox) {
+          areasBox.addEventListener(
+            'scroll',
+            () => {
+              if (!floorList.length) return;
+              const groups = areasBox.querySelectorAll('.floor-group');
+              if (!groups.length) return;
+              const boxTop = areasBox.getBoundingClientRect().top;
+              let cur = 0;
+              const maxScroll = areasBox.scrollHeight - areasBox.clientHeight;
+              if (maxScroll > 0 && areasBox.scrollTop >= maxScroll - 2) {
+                cur = groups.length - 1;
+              } else {
+                groups.forEach((g, i) => {
+                  if (g.getBoundingClientRect().top - boxTop <= 16) cur = i;
+                });
+              }
+              if (cur !== activeFloorIndex) {
+                activeFloorIndex = cur;
+                updateFloorNavActive();
+              }
+            },
+            { passive: true }
+          );
+        }
+        await loadConfig();
+        setDateMode('tomorrow');
+        scheduleRefreshAt1800();
+        await loadStatus();
+        await pollTaskState();
+        setInterval(pollTaskState, 800);
+        setInterval(updateCountdown, 500);
+      }
+
+      init();
+
