@@ -1,0 +1,5 @@
+# Windows 批处理/VBScript 保持 CRLF，禁止 git 换行转换（ZIP 下载也安全）
+*.bat -text
+*.vbs -text
+*.cmd text eol=lf
+*.sh  text eol=lf
