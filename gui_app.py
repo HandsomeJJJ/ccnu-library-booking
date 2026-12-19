@@ -314,7 +314,9 @@ class BookingTaskManager:
                 self.add_log("用户手动停止了当前任务", "warn")
         return self.get_state()
 
-    def start_booking_task(self, params: Dict[str, Any], is_snipe: bool) -> Dict[str, Any]:
+    def start_booking_task(
+        self, params: Dict[str, Any], is_snipe: bool = False, is_watch: bool = False
+    ) -> Dict[str, Any]:
         with self._lock:
             if self._task_thread and self._task_thread.is_alive():
                 raise RuntimeError("当前已有正在运行的预约/抢座任务，请先点击「停止任务」")
@@ -330,6 +332,12 @@ class BookingTaskManager:
             area_specs = params.get("areas") or cfg.get("default_areas") or ["2f-open", "2f-booth"]
             areas = core.resolve_areas(area_specs)
             preferred = [str(x).strip() for x in (params.get("prefer") or []) if str(x).strip()]
+            # 蹲点目标座位：优先使用专门的 watch_targets，否则回退到 prefer
+            watch_targets = [
+                str(x).strip() for x in (params.get("watch_targets") or []) if str(x).strip()
+            ]
+            if not watch_targets:
+                watch_targets = list(preferred)
             raw_exclude = params.get("exclude")
             if raw_exclude is None:
                 raw_exclude = cfg.get("excluded_seats", [])
@@ -387,15 +395,18 @@ class BookingTaskManager:
             self._reset_telemetry()
             self.seat_timeout = seat_timeout
             self.total_duration = total_duration
-            self.mode = "snipe" if is_snipe else "book"
+            self.mode = "watch" if is_watch else ("snipe" if is_snipe else "book")
             self.status = "waiting" if (target_dt and target_dt > dt.datetime.now()) else "running"
             self.target_ts = target_dt.timestamp() if target_dt else None
             acct_desc = "、".join(a.get("label") or a["username"] for a in selected_accounts)
+            mode_label = {"watch": "蹲点换座", "snipe": "定时抢座", "book": "立即预约"}[self.mode]
             self.summary = (
-                f"[{len(selected_accounts)}人: {acct_desc}] {make_date} "
+                f"[{mode_label}][{len(selected_accounts)}人: {acct_desc}] {make_date} "
                 f"{core.format_minute(start_min)}-{core.format_minute(end_min)} | "
                 + " -> ".join(a.name for a in areas)
             )
+            if is_watch and watch_targets:
+                self.summary += f" | 蹲目标: {', '.join(watch_targets)}"
 
             self._task_thread = threading.Thread(
                 target=self._run_worker,
@@ -413,6 +424,7 @@ class BookingTaskManager:
                     req_timeout,
                     dry_run,
                     target_dt,
+                    watch_targets,
                 ),
                 daemon=True,
             )
@@ -435,6 +447,7 @@ class BookingTaskManager:
         req_timeout: float,
         dry_run: bool,
         target_dt: Optional[dt.datetime],
+        watch_targets: List[str],
     ) -> None:
         try:
             acct_names = "、".join(
@@ -453,10 +466,17 @@ class BookingTaskManager:
             if excluded:
                 self.add_log("排除座位号(永不选): " + ", ".join(excluded))
             dur_label = "持续扫描（直至成功或手动停止）" if total_duration <= 0 else f"{total_duration:.0f}s"
-            self.add_log(
-                f"抗卡顿策略: 单座坚持 {seat_timeout:.1f}s 后自动换备选座 | "
-                f"总时长 {dur_label} | 刷新间隔 {interval}s | 请求超时 {req_timeout}s"
-            )
+            if self.mode == "watch":
+                target_desc = "、".join(watch_targets) if watch_targets else "所选区域任意空位"
+                self.add_log(
+                    f"[蹲点模式] 目标座位: {target_desc} | 一旦出现即取消现有预约并改约 | "
+                    f"扫描间隔 {interval}s | 请求超时 {req_timeout}s | 总时长 {dur_label}"
+                )
+            else:
+                self.add_log(
+                    f"抗卡顿策略: 单座坚持 {seat_timeout:.1f}s 后自动换备选座 | "
+                    f"总时长 {dur_label} | 刷新间隔 {interval}s | 请求超时 {req_timeout}s"
+                )
 
             # 1. 若有定时开抢时刻，先统一等待至开抢前 30 秒，再并发登录预热
             if target_dt and dt.datetime.now() < target_dt:
@@ -489,22 +509,38 @@ class BookingTaskManager:
 
             def _account_entry(acc: Dict[str, Any]) -> None:
                 uname = acc["username"]
-                ok, msg = self._run_single_account(
-                    account=acc,
-                    areas=areas,
-                    make_date=make_date,
-                    start_min=start_min,
-                    end_min=end_min,
-                    preferred=preferred,
-                    excluded=excluded,
-                    seat_timeout=seat_timeout,
-                    total_duration=total_duration,
-                    interval=interval,
-                    req_timeout=req_timeout,
-                    dry_run=dry_run,
-                    target_dt=target_dt,
-                    claimed_seat_ids=claimed_seat_ids,
-                )
+                if self.mode == "watch":
+                    ok, msg = self._run_watch_single_account(
+                        account=acc,
+                        areas=areas,
+                        make_date=make_date,
+                        start_min=start_min,
+                        end_min=end_min,
+                        watch_targets=watch_targets,
+                        excluded=excluded,
+                        total_duration=total_duration,
+                        interval=interval,
+                        req_timeout=req_timeout,
+                        dry_run=dry_run,
+                        claimed_seat_ids=claimed_seat_ids,
+                    )
+                else:
+                    ok, msg = self._run_single_account(
+                        account=acc,
+                        areas=areas,
+                        make_date=make_date,
+                        start_min=start_min,
+                        end_min=end_min,
+                        preferred=preferred,
+                        excluded=excluded,
+                        seat_timeout=seat_timeout,
+                        total_duration=total_duration,
+                        interval=interval,
+                        req_timeout=req_timeout,
+                        dry_run=dry_run,
+                        target_dt=target_dt,
+                        claimed_seat_ids=claimed_seat_ids,
+                    )
                 with results_lock:
                     results[uname] = (ok, msg)
 
@@ -807,6 +843,287 @@ class BookingTaskManager:
         self.add_log(msg, "warn")
         return False, msg
 
+    def _find_watch_target(
+        self,
+        client: core.CCNULibraryClient,
+        areas: List[core.AreaInfo],
+        make_date: str,
+        start_min: int,
+        end_min: int,
+        watch_targets: List[str],
+        excluded: List[str],
+        blocked_ids: Set[str],
+        req_timeout: float,
+    ) -> Optional[Tuple[core.AreaInfo, Dict[str, Any]]]:
+        """蹲点扫描：按区域优先级寻找目标座位。
+
+        - 若指定 watch_targets（座位号），只命中这些座位；
+        - 未指定时，命中各区域任一空闲座位（按优先级，等同蹲任意更好的位置）。
+        """
+        target_set = {str(t).strip().upper() for t in watch_targets if str(t).strip()}
+        for area in areas:
+            if self._stop_event.is_set():
+                return None
+            try:
+                free_seats = client.get_free_seats(
+                    area.room_id, make_date, start_min, end_min, timeout=req_timeout
+                )
+            except PermissionError:
+                raise
+            except Exception as exc:
+                self.add_log(f"  蹲点刷新 [{area.name}] 空位超时/繁忙: {exc}", "warn")
+                continue
+
+            free_seats = core.filter_excluded_seats(free_seats, excluded)
+            if target_set:
+                by_label = {
+                    str(s.get("label", "")).strip().upper(): s
+                    for s in free_seats
+                    if str(s.get("id")) not in blocked_ids
+                }
+                for label in target_set:
+                    hit = by_label.get(label)
+                    if hit is not None:
+                        return area, hit
+            else:
+                candidates = [s for s in free_seats if str(s.get("id")) not in blocked_ids]
+                if candidates:
+                    return area, candidates[0]
+        return None
+
+    def _run_watch_single_account(
+        self,
+        account: Dict[str, Any],
+        areas: List[core.AreaInfo],
+        make_date: str,
+        start_min: int,
+        end_min: int,
+        watch_targets: List[str],
+        excluded: List[str],
+        total_duration: float,
+        interval: float,
+        req_timeout: float,
+        dry_run: bool,
+        claimed_seat_ids: Set[str],
+    ) -> Tuple[bool, str]:
+        """蹲点换座：持续扫描目标座位，一旦出现即取消现有预约并改约。"""
+        username = account["username"]
+        password = account["password"]
+        tag = account.get("label") or username
+
+        self.add_log(f"[{tag}] 蹲点任务启动，正在校验登录状态...")
+        client = self._login_account_with_retry(username, password, tag)
+        if client is None or self._stop_event.is_set():
+            return False, f"[{tag}] 登录失败"
+        self.add_log(f"[{tag}] 已登录: {client.user_info.get('fullName', '')} ({username})")
+
+        with self._lock:
+            self.status = "running"
+            self.target_ts = None
+            if self.run_start_mono is None:
+                self.run_start_mono = time.monotonic()
+
+        run_deadline = float("inf") if total_duration <= 0 else (time.monotonic() + total_duration)
+        tried_target_ids: Set[str] = set()
+        last_empty_log_mono = 0.0
+        captcha_checked = False
+
+        while not self._stop_event.is_set() and time.monotonic() < run_deadline:
+            if not captcha_checked:
+                try:
+                    if client.check_captcha_required(timeout=req_timeout):
+                        msg = f"[{tag}] 系统要求滑块验证码（高峰期风控），请在浏览器中手动完成验证。"
+                        self.add_log(msg, "warn")
+                        return False, msg
+                    captcha_checked = True
+                except PermissionError:
+                    new_client = self._login_account_with_retry(username, password, tag, force_relogin=True)
+                    if new_client is None:
+                        return False, f"[{tag}] 重新登录失败"
+                    client = new_client
+                    continue
+                except Exception as exc:
+                    self.add_log(f"[{tag}] 检查风控状态超时/繁忙（继续蹲点）: {exc}", "warn")
+
+            with self._lock:
+                self.scan_count += 1
+                cur_scans = self.scan_count
+                blocked = set(tried_target_ids) | set(claimed_seat_ids)
+
+            # 查询当前生效预约（若会话过期则重登）
+            try:
+                cur, _ = client.get_current_reservations()
+            except PermissionError:
+                self.add_log(f"[{tag}] 查询预约时会话过期 (20003)，正在自动重新登录...", "warn")
+                new_client = self._login_account_with_retry(username, password, tag, force_relogin=True)
+                if new_client is None:
+                    return False, f"[{tag}] 重新登录失败"
+                client = new_client
+                continue
+            except Exception as exc:
+                self.add_log(f"[{tag}] 查询当前预约失败（继续蹲点）: {exc}", "warn")
+                self._stop_event.wait(interval)
+                continue
+
+            cur_id = str(cur.get("id")) if isinstance(cur, dict) and cur.get("id") else None
+            cur_label = str(cur.get("seatLabel", "")) if isinstance(cur, dict) else ""
+            cur_label_up = cur_label.strip().upper()
+
+            try:
+                pick = self._find_watch_target(
+                    client, areas, make_date, start_min, end_min,
+                    watch_targets, excluded, blocked, req_timeout,
+                )
+            except PermissionError:
+                self.add_log(f"[{tag}] 扫描座位时会话过期 (20003)，正在自动重新登录...", "warn")
+                new_client = self._login_account_with_retry(username, password, tag, force_relogin=True)
+                if new_client is None:
+                    return False, f"[{tag}] 重新登录失败"
+                client = new_client
+                continue
+
+            if pick is None:
+                if tried_target_ids:
+                    tried_target_ids.clear()
+                elif time.monotonic() - last_empty_log_mono >= 5.0:
+                    self.add_log(
+                        f"[{tag}] 已蹲点 {cur_scans} 轮，目标座位暂未空出，持续监控中...", "info"
+                    )
+                    last_empty_log_mono = time.monotonic()
+                self._stop_event.wait(interval)
+                continue
+
+            area, seat = pick
+            seat_id = str(seat["id"])
+            seat_label = str(seat.get("label", seat_id))
+            target_desc = " / ".join(watch_targets) if watch_targets else "区域空位"
+
+            # 目标座位已是当前预约 → 无需更换，直接视为成功
+            if cur_label_up and seat_label.strip().upper() == cur_label_up:
+                msg = f"[{tag}] 目标座位 {seat_label} 已是当前预约，无需更换。"
+                self.add_log(msg, "success")
+                return True, msg
+
+            if dry_run:
+                msg = (
+                    f"[{tag}] [演练成功] 检测到目标座位 {area.name} {seat_label}，"
+                    f"将取消现有预约（{cur_label or '无'}）并改约。"
+                )
+                self.add_log(msg, "success")
+                return True, msg
+
+            with self._lock:
+                if seat_id in claimed_seat_ids:
+                    tried_target_ids.add(seat_id)
+                    continue
+                claimed_seat_ids.add(seat_id)
+                self.current_area = area.name
+                self.current_seat = f"{tag}:{seat_label}"
+                self.seat_start_mono = time.monotonic()
+                self.attempt_count += 1
+
+            self.add_log(
+                f"[{tag}] 🎯 目标出现！[{area.name}] 座位 {seat_label}（蹲点目标: {target_desc}）"
+                + (f"，将先取消现有预约 {cur_label}" if cur_id else "，当前无预约可直接预约"),
+                "info",
+            )
+
+            # 1) 先取消现有预约（如有）
+            if cur_id:
+                try:
+                    cancel_res = client.cancel_reservation(cur_id)
+                    if not cancel_res.get("status"):
+                        err_msg = str(cancel_res.get("message") or cancel_res)
+                        self.add_log(f"[{tag}] 取消现有预约失败: {err_msg}，暂不改约，继续蹲点。", "warn")
+                        with self._lock:
+                            claimed_seat_ids.discard(seat_id)
+                        tried_target_ids.add(seat_id)
+                        self._stop_event.wait(interval)
+                        continue
+                    self.add_log(f"[{tag}] 现有预约 {cur_label or cur_id} 已取消，立即预约新座位...", "success")
+                except PermissionError:
+                    new_client = self._login_account_with_retry(username, password, tag, force_relogin=True)
+                    if new_client is None:
+                        with self._lock:
+                            claimed_seat_ids.discard(seat_id)
+                        return False, f"[{tag}] 重新登录失败"
+                    client = new_client
+                except Exception as exc:
+                    self.add_log(f"[{tag}] 取消现有预约异常: {exc}，继续蹲点。", "warn")
+                    with self._lock:
+                        claimed_seat_ids.discard(seat_id)
+                    tried_target_ids.add(seat_id)
+                    self._stop_event.wait(interval)
+                    continue
+
+            # 2) 预约新座位（短窗口内快速重试，覆盖取消后的抢占窗口）
+            book_deadline = time.monotonic() + max(2.0, min(req_timeout * 3, 6.0))
+            booked = False
+            book_err = ""
+            seat_try = 0
+            while not self._stop_event.is_set() and time.monotonic() < book_deadline:
+                seat_try += 1
+                with self._lock:
+                    self.attempt_count += 1
+                try:
+                    res = client.book_seat(
+                        seat_id, make_date, start_min, end_min,
+                        timeout=max(0.3, min(req_timeout, 2.0)),
+                    )
+                    if res.get("status"):
+                        booked = True
+                        break
+                    book_err = str(res.get("message") or res)
+                    if any(k in book_err for k in SEAT_TAKEN_KEYWORDS):
+                        self.add_log(f"[{tag}] 目标座位 {seat_label} 被他人抢先: {book_err}", "warn")
+                        break
+                    # “已有预约”在刚取消后的短窗口内可能是服务端缓存，短暂重试而不是直接中止
+                    if "已有预约" in book_err:
+                        if seat_try <= 3:
+                            self.add_log(f"[{tag}] 服务端仍提示已有预约（可能缓存），重试中...", "info")
+                            self._stop_event.wait(min(interval, 0.3))
+                            continue
+                        self.add_log(f"[{tag}] 预约中止: {book_err}", "warn")
+                        break
+                    if any(k in book_err for k in HARD_STOP_KEYWORDS):
+                        self.add_log(f"[{tag}] 预约中止: {book_err}", "warn")
+                        break
+                except PermissionError:
+                    new_client = self._login_account_with_retry(username, password, tag, force_relogin=True)
+                    if new_client is None:
+                        break
+                    client = new_client
+                    continue
+                except Exception as exc:
+                    book_err = str(exc)
+                self._stop_event.wait(min(interval, 0.3))
+
+            if booked:
+                with self._lock:
+                    self.switched_count += 1
+                    sw = self.switched_count
+                msg = (
+                    f"[{tag}] ✅ 蹲点换座成功！{area.name} 座位 {seat_label} "
+                    f"({make_date} {core.format_minute(start_min)}-{core.format_minute(end_min)}) "
+                    f"[第 {sw} 次换座，共 {seat_try} 次提交]"
+                )
+                self.add_log(msg, "success")
+                return True, msg
+
+            # 预约新座位失败：尝试恢复原预约，避免“取消后无座”
+            with self._lock:
+                claimed_seat_ids.discard(seat_id)
+            tried_target_ids.add(seat_id)
+            self.add_log(
+                f"[{tag}] 新座位预约失败（{book_err or '未知原因'}），继续蹲点寻找下一个目标...",
+                "warn",
+            )
+            self._stop_event.wait(interval)
+
+        msg = f"[{tag}] 蹲点已结束（达到时长上限或手动停止），未换到目标座位。"
+        self.add_log(msg, "warn")
+        return False, msg
+
     def _find_next_seat(
         self,
         client: core.CCNULibraryClient,
@@ -1027,6 +1344,11 @@ class GuiRequestHandler(BaseHTTPRequestHandler):
 
             if path == "/api/task/snipe":
                 state = manager.start_booking_task(body, is_snipe=True)
+                self._send_json({"ok": True, "state": state})
+                return
+
+            if path == "/api/task/watch":
+                state = manager.start_booking_task(body, is_watch=True)
                 self._send_json({"ok": True, "state": state})
                 return
 

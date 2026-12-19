@@ -1,9 +1,65 @@
 #!/bin/zsh
 APP_DIR="$(cd "$(dirname "$0")/../../.." && pwd)"
-PYTHON_BIN="/opt/homebrew/Caskroom/miniconda/base/bin/python3"
-if [ ! -x "$PYTHON_BIN" ]; then
-  PYTHON_BIN="$(command -v python3)"
+LOG_FILE="$APP_DIR/.gui_app.log"
+
+# 与 一键启动_Mac.command 相同的探测策略：选第一个已装好依赖的 Python，
+# 没有就自动装依赖。不绑定任何机器的绝对路径。
+
+DEPS_OK='import requests, cryptography'
+
+find_with_deps() {
+  local candidates=(
+    "/opt/homebrew/Caskroom/miniconda/base/bin/python3"
+    "$HOME/miniconda3/bin/python3"
+    "$HOME/anaconda3/bin/python3"
+    /opt/homebrew/bin/python3
+    /usr/local/bin/python3
+    /usr/bin/python3
+    "$(command -v python3 2>/dev/null)"
+    python3
+  )
+  for c in "${candidates[@]}"; do
+    [ -n "$c" ] || continue
+    if command -v "$c" >/dev/null 2>&1 && "$c" -c "$DEPS_OK" >/dev/null 2>&1; then
+      echo "$c"
+      return 0
+    fi
+  done
+  return 1
+}
+
+find_any_python() {
+  local candidates=(
+    /opt/homebrew/bin/python3
+    /usr/local/bin/python3
+    /usr/bin/python3
+    "$(command -v python3 2>/dev/null)"
+    python3
+  )
+  for c in "${candidates[@]}"; do
+    [ -n "$c" ] || continue
+    if command -v "$c" >/dev/null 2>&1; then
+      echo "$c"
+      return 0
+    fi
+  done
+  return 1
+}
+
+PYTHON_BIN="$(find_with_deps)"
+
+if [ -z "$PYTHON_BIN" ]; then
+  echo "未找到已装依赖的 Python，准备自动安装 requests / cryptography ..." >>"$LOG_FILE" 2>&1
+  PYTHON_BIN="$(find_any_python)"
+  if [ -z "$PYTHON_BIN" ]; then
+    echo "[错误] 未找到 Python 3，请先安装：https://www.python.org/downloads/" >>"$LOG_FILE" 2>&1
+    exit 1
+  fi
+  "$PYTHON_BIN" -m pip install --user -r requirements.txt >>"$LOG_FILE" 2>&1
+  if ! "$PYTHON_BIN" -c "$DEPS_OK" >/dev/null 2>&1; then
+    echo "[错误] 依赖安装失败，请手动运行：$PYTHON_BIN -m pip install -r requirements.txt" >>"$LOG_FILE" 2>&1
+    exit 1
+  fi
 fi
 
-LOG_FILE="$APP_DIR/.gui_app.log"
 nohup "$PYTHON_BIN" "$APP_DIR/gui_app.py" >"$LOG_FILE" 2>&1 </dev/null &

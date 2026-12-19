@@ -282,7 +282,7 @@
     /* 模式切换 */
     .mode-tabs {
       display: grid;
-      grid-template-columns: 1fr 1fr;
+      grid-template-columns: repeat(3, 1fr);
       gap: 6px;
       background: var(--bg);
       padding: 4px;
@@ -306,6 +306,127 @@
       background: #fff;
       color: var(--text);
       box-shadow: 0 1px 4px rgba(15, 23, 42, 0.08);
+    }
+
+    /* 功能分区（定时 / 立即 / 蹲点） */
+    .func-block {
+      border: 1px solid var(--border);
+      border-left: 4px solid var(--primary);
+      border-radius: 14px;
+      padding: 14px 16px;
+      margin-bottom: 14px;
+      background: #fff;
+    }
+
+    .func-block:last-child {
+      margin-bottom: 0;
+    }
+
+    .func-block.snipe {
+      border-left-color: var(--amber);
+      background: linear-gradient(180deg, var(--amber-soft), #fff 60%);
+    }
+
+    .func-block.book {
+      border-left-color: var(--primary);
+      background: linear-gradient(180deg, var(--primary-soft), #fff 60%);
+    }
+
+    .func-block.watch {
+      border-left-color: var(--green);
+      background: linear-gradient(180deg, var(--green-soft), #fff 60%);
+    }
+
+    .func-head {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+
+    .func-icon {
+      width: 36px;
+      height: 36px;
+      border-radius: 10px;
+      display: grid;
+      place-items: center;
+      font-size: 18px;
+      flex-shrink: 0;
+    }
+
+    .func-block.snipe .func-icon {
+      background: var(--amber-soft);
+    }
+
+    .func-block.book .func-icon {
+      background: var(--primary-soft);
+    }
+
+    .func-block.watch .func-icon {
+      background: var(--green-soft);
+    }
+
+    .func-meta {
+      flex: 1;
+      min-width: 0;
+    }
+
+    .func-title {
+      font-size: 14px;
+      font-weight: 800;
+      margin: 0 0 3px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .func-desc {
+      font-size: 12px;
+      color: var(--muted);
+      margin: 0;
+      line-height: 1.5;
+    }
+
+    .func-tag {
+      font-size: 10.5px;
+      font-weight: 700;
+      padding: 2px 8px;
+      border-radius: 999px;
+      white-space: nowrap;
+    }
+
+    .func-tag.snipe {
+      background: var(--amber-soft);
+      color: var(--amber);
+    }
+
+    .func-tag.book {
+      background: var(--primary-soft);
+      color: var(--primary);
+    }
+
+    .func-tag.watch {
+      background: var(--green-soft);
+      color: var(--green);
+    }
+
+    .func-note {
+      font-size: 11.5px;
+      line-height: 1.5;
+      margin-top: 10px;
+      padding: 8px 10px;
+      border-radius: 9px;
+    }
+
+    .func-note.warn {
+      background: var(--amber-soft);
+      color: #92400e;
+    }
+
+    .func-note.info {
+      background: var(--green-soft);
+      color: #065f46;
     }
 
     /* 日期与预设 */
@@ -1081,18 +1202,26 @@
           </div>
         </div>
 
-        <div class="mode-tabs">
-          <button class="mode-tab active" id="tabSnipe" onclick="switchMode('snipe')">定时 18:00 抢座（强化）</button>
-          <button class="mode-tab" id="tabBook" onclick="switchMode('book')">立即预约 / 捡漏</button>
+        <div class="mode-tabs" role="tablist">
+          <button class="mode-tab active" id="tabSnipe" role="tab" onclick="switchMode('snipe')">⏰ 定时抢座</button>
+          <button class="mode-tab" id="tabBook" role="tab" onclick="switchMode('book')">⚡ 立即预约</button>
+          <button class="mode-tab" id="tabWatch" role="tab" onclick="switchMode('watch')">🎯 蹲点换座</button>
         </div>
 
-        <div id="snipeStrategyBox">
+        <!-- 功能一：定时准点抢座 -->
+        <div class="func-block snipe" id="panelSnipe">
+          <div class="func-head">
+            <div class="func-icon">⏰</div>
+            <div class="func-meta">
+              <p class="func-title">定时准点抢座 <span class="func-tag snipe">定时</span></p>
+              <p class="func-desc">每天固定时刻（默认 18:00）开放次日座位。提前 30 秒登录预热，准点高频开抢，适合抢第二天热门座位。</p>
+            </div>
+          </div>
           <div class="row" style="margin-bottom: 12px;">
             <span style="font-size:12px;color:var(--muted);">抗卡顿预设：</span>
             <button class="preset-pill active" id="spStd" onclick="applySnipePreset('std')">默认极速（2s换座）</button>
             <button class="preset-pill" id="spFast" onclick="applySnipePreset('fast')">标准抗卡顿（3s换座）</button>
           </div>
-
           <div class="row" style="margin-bottom: 14px;">
             <div class="field">
               <label for="snipeTimeInput">准点开抢时刻</label>
@@ -1115,18 +1244,21 @@
               <input type="number" id="reqTimeoutInput" value="2" min="0.5" max="10" step="0.5" />
             </div>
           </div>
-
           <div class="row">
-            <button class="btn btn-amber btn-lg" id="btnSnipe" onclick="startTask(true)" style="flex:1;">启动定时 18:00
-              抢座</button>
-            <button class="btn btn-danger btn-lg" id="btnStop" onclick="stopTask()" disabled>停止任务</button>
-          </div>
-          <div class="hint">
-            开抢前 30 秒自动登录预热；遇服务器卡顿会高频重试，单座超过设定时长未成功自动换备选座。
+            <button class="btn btn-amber btn-lg" id="btnSnipe" onclick="startTask('snipe')" style="flex:1;">启动定时抢座</button>
+            <button class="btn btn-danger btn-lg" id="btnStopSnipe" onclick="stopTask()" disabled>停止</button>
           </div>
         </div>
 
-        <div id="bookStrategyBox" style="display:none;">
+        <!-- 功能二：立即预约 / 捡漏 -->
+        <div class="func-block book" id="panelBook" style="display:none;">
+          <div class="func-head">
+            <div class="func-icon">⚡</div>
+            <div class="func-meta">
+              <p class="func-title">立即预约 / 捡漏 <span class="func-tag book">即时</span></p>
+              <p class="func-desc">立刻开始扫描空位并预约，适合临时找座或蹲别人退座。有空位就下手，creenshot 顺手捡漏。</p>
+            </div>
+          </div>
           <div class="row" style="margin-bottom: 14px;">
             <div class="field">
               <label for="bookSeatTimeout">单座重试上限（秒）</label>
@@ -1134,13 +1266,47 @@
             </div>
             <div class="field">
               <label for="bookDuration">持续捡漏时长（秒）</label>
-              <input type="number" id="bookDuration" value="" min="0" max="3600" step="5" placeholder="0默认是一直扫描" />
+              <input type="number" id="bookDuration" value="" min="0" max="3600" step="5" placeholder="留空或 0 = 一直扫描" />
             </div>
           </div>
           <div class="row">
-            <button class="btn btn-primary btn-lg" id="btnBook" onclick="startTask(false)"
-              style="flex:1;">立即预约座位</button>
-            <button class="btn btn-danger btn-lg" id="btnStop2" onclick="stopTask()" disabled>停止任务</button>
+            <button class="btn btn-primary btn-lg" id="btnBook" onclick="startTask('book')" style="flex:1;">立即预约座位</button>
+            <button class="btn btn-danger btn-lg" id="btnStopBook" onclick="stopTask()" disabled>停止</button>
+          </div>
+        </div>
+
+        <!-- 功能三：蹲点换座 -->
+        <div class="func-block watch" id="panelWatch" style="display:none;">
+          <div class="func-head">
+            <div class="func-icon">🎯</div>
+            <div class="func-meta">
+              <p class="func-title">蹲点换座 <span class="func-tag watch">新增</span></p>
+              <p class="func-desc">持续监控你想要的座位。一旦目标座位空出来，自动取消当前预约并改约到新座位，直到蹲到理想位置。</p>
+            </div>
+          </div>
+          <div class="row" style="margin-bottom: 14px;">
+            <div class="field">
+              <label for="watchTargetInput">目标座位号（多个用逗号分隔）</label>
+              <input type="text" id="watchTargetInput" placeholder="如：N2001, N2015；留空=所选区域任意空位" />
+            </div>
+            <div class="field">
+              <label for="watchIntervalInput">扫描间隔（秒）</label>
+              <input type="number" id="watchIntervalInput" value="3" min="0.5" max="30" step="0.5" />
+            </div>
+            <div class="field">
+              <label for="watchDurationInput">蹲点时长（秒）</label>
+              <input type="number" id="watchDurationInput" value="" min="0" max="86400" step="10" placeholder="留空或 0 = 一直蹲" />
+            </div>
+          </div>
+          <div class="row">
+            <button class="btn btn-lg" id="btnWatch" onclick="startTask('watch')" style="flex:1;background:var(--green);border-color:var(--green);color:#fff;">启动蹲点换座</button>
+            <button class="btn btn-danger btn-lg" id="btnStopWatch" onclick="stopTask()" disabled>停止</button>
+          </div>
+          <div class="func-note warn" style="margin-top:12px;">
+            ⚠️ 换座会先取消你现有的预约再预约新座位；若目标座位被他人抢先，原预约可能无法恢复，请知悉。
+          </div>
+          <div class="func-note info" style="margin-top:8px;">
+            💡 目标座位号留空时，会按上方「区域优先级」蹲任意空位；填写后只蹲指定座位（可与上方「优先座位号」配合使用）。
           </div>
         </div>
       </div>
@@ -1238,12 +1404,18 @@
       } catch (_) { }
     }
 
+    let currentMode = 'snipe';
+
     function switchMode(mode) {
-      const isSnipe = mode === 'snipe';
-      document.getElementById('tabSnipe').classList.toggle('active', isSnipe);
-      document.getElementById('tabBook').classList.toggle('active', !isSnipe);
-      document.getElementById('snipeStrategyBox').style.display = isSnipe ? 'block' : 'none';
-      document.getElementById('bookStrategyBox').style.display = isSnipe ? 'none' : 'block';
+      currentMode = mode || 'snipe';
+      const tabs = { snipe: 'tabSnipe', book: 'tabBook', watch: 'tabWatch' };
+      const panels = { snipe: 'panelSnipe', book: 'panelBook', watch: 'panelWatch' };
+      Object.keys(tabs).forEach(m => {
+        const tab = document.getElementById(tabs[m]);
+        const panel = document.getElementById(panels[m]);
+        if (tab) tab.classList.toggle('active', m === currentMode);
+        if (panel) panel.style.display = (m === currentMode) ? 'block' : 'none';
+      });
     }
 
     function applySnipePreset(name) {
@@ -1791,7 +1963,8 @@
       else showToast('取消失败: ' + data.error);
     }
 
-    async function startTask(isSnipe) {
+    async function startTask(mode) {
+      mode = mode || 'snipe';
       if (!selectedAliases.length) {
         showToast('请至少选择一个图书馆区域');
         return;
@@ -1801,10 +1974,13 @@
         showToast('请至少勾选 1 个参战账户');
         return;
       }
-      const rawDur = (isSnipe
-        ? document.getElementById('totalDurationInput').value
-        : document.getElementById('bookDuration').value).trim();
+      const isSnipe = mode === 'snipe';
+      const isWatch = mode === 'watch';
+      const durId = isSnipe ? 'totalDurationInput' : (isWatch ? 'watchDurationInput' : 'bookDuration');
+      const rawDur = document.getElementById(durId).value.trim();
       const parsedDur = rawDur === '' ? (isSnipe ? 120 : 0) : parseFloat(rawDur);
+      const endpoint = isSnipe ? '/api/task/snipe' : (isWatch ? '/api/task/watch' : '/api/task/book');
+
       const payload = {
         accounts: pickedAccounts,
         date: document.getElementById('dateInput').value,
@@ -1814,19 +1990,34 @@
         prefer: document.getElementById('preferInput').value.split(/[,，\s]+/).map(s => s.trim()).filter(Boolean),
         exclude: document.getElementById('excludeInput').value.split(/[,，\s]+/).map(s => s.trim()).filter(Boolean),
         at: document.getElementById('snipeTimeInput').value.trim() || '18:00:00',
-        seat_timeout: parseFloat(isSnipe ? document.getElementById('seatTimeoutInput').value : document.getElementById('bookSeatTimeout').value) || 2,
         total_duration: Number.isNaN(parsedDur) ? (isSnipe ? 120 : 0) : parsedDur,
-        interval: parseFloat(document.getElementById('intervalInput').value) || 0.05,
-        req_timeout: parseFloat(document.getElementById('reqTimeoutInput').value) || 2,
         dry_run: document.getElementById('dryRunCheck').checked,
       };
-      const res = await fetch(isSnipe ? '/api/task/snipe' : '/api/task/book', {
+
+      if (isWatch) {
+        payload.watch_targets = document.getElementById('watchTargetInput').value
+          .split(/[,，\s]+/).map(s => s.trim()).filter(Boolean);
+        payload.interval = parseFloat(document.getElementById('watchIntervalInput').value) || 3;
+        payload.req_timeout = parseFloat(document.getElementById('reqTimeoutInput').value) || 2;
+        payload.seat_timeout = parseFloat(document.getElementById('bookSeatTimeout').value) || 2;
+      } else if (isSnipe) {
+        payload.seat_timeout = parseFloat(document.getElementById('seatTimeoutInput').value) || 2;
+        payload.interval = parseFloat(document.getElementById('intervalInput').value) || 0.05;
+        payload.req_timeout = parseFloat(document.getElementById('reqTimeoutInput').value) || 2;
+      } else {
+        payload.seat_timeout = parseFloat(document.getElementById('bookSeatTimeout').value) || 2;
+        payload.interval = parseFloat(document.getElementById('intervalInput').value) || 0.05;
+        payload.req_timeout = parseFloat(document.getElementById('reqTimeoutInput').value) || 2;
+      }
+
+      const res = await fetch(endpoint, {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
       });
       const data = await res.json();
       if (!data.ok) { showToast('启动失败: ' + data.error); return; }
       renderTaskState(data.state);
-      showToast(isSnipe ? '定时 18:00 抗卡顿抢座已启动' : '立即预约任务已启动');
+      const label = isWatch ? '蹲点换座' : (isSnipe ? '定时抢座' : '立即预约');
+      showToast(`${label}任务已启动`);
     }
 
     async function stopTask() {
@@ -1838,16 +2029,23 @@
     function renderTaskState(st) {
       if (lastStatus !== 'success' && st.status === 'success') {
         playSuccessChime();
-        showToast('抢座成功！请查看右侧预约记录');
+        const okLabel = st.mode === 'watch' ? '蹲点换座成功' : '预约成功';
+        showToast(`${okLabel}！请查看右侧预约记录`);
         loadStatus();
+      }
+      const wasBusy = lastStatus === 'waiting' || lastStatus === 'running';
+      const isBusyNow = st.status === 'waiting' || st.status === 'running';
+      if (!wasBusy && isBusyNow && st.mode && ['snipe', 'book', 'watch'].includes(st.mode)) {
+        switchMode(st.mode);
       }
       lastStatus = st.status;
 
       const tag = document.getElementById('taskStatusTag');
+      const runningLabel = st.mode === 'watch' ? '蹲点监控中' : (st.mode === 'snipe' ? '高频抢座中' : '立即预约中');
       const map = {
         idle: ['空闲', 'status-idle'],
         waiting: ['定时等待中', 'status-waiting'],
-        running: ['高频抢座中', 'status-running'],
+        running: [runningLabel, 'status-running'],
         success: ['预约成功', 'status-success'],
         failed: ['未成功', 'status-failed'],
         stopped: ['已停止', 'status-stopped'],
@@ -1857,8 +2055,8 @@
       tag.className = `status-tag ${cls}`;
 
       const busy = st.status === 'waiting' || st.status === 'running';
-      ['btnBook', 'btnSnipe'].forEach(id => { const el = document.getElementById(id); if (el) el.disabled = busy; });
-      ['btnStop', 'btnStop2'].forEach(id => { const el = document.getElementById(id); if (el) el.disabled = !busy; });
+      ['btnBook', 'btnSnipe', 'btnWatch'].forEach(id => { const el = document.getElementById(id); if (el) el.disabled = busy; });
+      ['btnStopSnipe', 'btnStopBook', 'btnStopWatch'].forEach(id => { const el = document.getElementById(id); if (el) el.disabled = !busy; });
 
       currentTargetTs = st.status === 'waiting' ? st.target_ts : null;
       document.getElementById('countdownSummary').textContent = st.summary || '';
