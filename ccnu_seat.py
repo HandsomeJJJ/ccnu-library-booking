@@ -22,6 +22,7 @@ import hmac
 import json
 import os
 import re
+import subprocess
 import sys
 import time
 import urllib.parse
@@ -60,6 +61,12 @@ CLOSE_MINUTE = 1320  # 22:00
 STEP_MINUTE = 30
 # 单次预约时长上限 = 开馆 07:30 ~ 闭馆 22:00（官网实测该跨度可用）
 MAX_DURATION_MINUTE = CLOSE_MINUTE - OPEN_MINUTE  # 870 分钟 = 14.5 小时
+
+# 预约接口返回消息的分类关键词（CLI 与 GUI 共用，避免两处定义漂移）
+# 明确不可通过重试解决的中止类错误
+HARD_STOP_KEYWORDS = ("已有预约", "黑名单", "违约", "验证码", "不在开放", "未到预约时间")
+# 明确表示目标座位被他人抢走/不可用，应立即换座
+SEAT_TAKEN_KEYWORDS = ("已被预约", "已被占用", "已占用", "不可预约", "已被选", "不存在")
 
 
 @dataclass(frozen=True)
@@ -118,6 +125,72 @@ DEFAULT_CONFIG_PATH = Path(__file__).resolve().parent / "config.json"
 def log(msg: str) -> None:
     now = dt.datetime.now().strftime("%H:%M:%S.%f")[:-3]
     print(f"[{now}] {msg}", flush=True)
+
+
+def notify_success(title: str, message: str) -> None:
+    """发送系统桌面通知（抢座成功时用），纯系统命令实现，零第三方依赖。
+
+    - macOS: osascript display notification
+    - Windows: PowerShell 调用 Win10+ Toast（失败则回退到气球提示）
+    任何失败都静默忽略，绝不影响抢座主流程。
+    """
+    def _run(cmd: List[str], timeout: float = 6.0) -> None:
+        try:
+            subprocess.run(
+                cmd,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                stdin=subprocess.DEVNULL,
+                timeout=timeout,
+                check=False,
+            )
+        except Exception:
+            pass
+
+    # 清理可能对脚本引擎造成语法问题的字符
+    t = str(title or "图书馆预约").replace("\r", " ").replace("\n", " ")
+    m = str(message or "").replace("\r", " ").replace("\n", " ")
+
+    if sys.platform == "darwin":
+        # AppleScript 字符串需转义反斜杠与双引号
+        def _esc(s: str) -> str:
+            return s.replace("\\", "\\\\").replace('"', '\\"')
+        script = (
+            f'display notification "{_esc(m)}" with title "{_esc(t)}" '
+            f'sound name "Glass"'
+        )
+        _run(["osascript", "-e", script])
+    elif sys.platform == "win32":
+        # PowerShell 内联脚本：优先 Toast，失败回退气球提示
+        def _ps_esc(s: str) -> str:
+            return s.replace("'", "''")
+        ps = f"""
+$title = '{_ps_esc(t)}'
+$msg = '{_ps_esc(m)}'
+try {{
+  [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null
+  $tmpl = [Windows.UI.Notifications.ToastTemplateDefinition]::ToastText02
+  $xml = [Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent($tmpl)
+  $texts = $xml.GetElementsByTagName('text')
+  $texts[0].AppendChild($xml.CreateTextNode($title)) | Out-Null
+  $texts[1].AppendChild($xml.CreateTextNode($msg)) | Out-Null
+  $toast = [Windows.UI.Notifications.ToastNotification]::new($xml)
+  [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('CCNU-Library-Booking').Show($toast)
+}} catch {{
+  try {{
+    Add-Type -AssemblyName System.Windows.Forms
+    $ni = New-Object System.Windows.Forms.NotifyIcon
+    $ni.Icon = [System.Drawing.SystemIcons]::Information
+    $ni.BalloonTipTitle = $title
+    $ni.BalloonTipText = $msg
+    $ni.Visible = $true
+    $ni.ShowBalloonTip(10000)
+    Start-Sleep -Seconds 12
+    $ni.Dispose()
+  }} catch {{ }}
+}}
+"""
+        _run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps], timeout=20.0)
 
 
 def decrypt_hmac_key(b64_ciphertext: str) -> str:
@@ -584,6 +657,41 @@ class CCNULibraryClient:
         free_seats.sort(key=lambda s: _natural_sort_key(str(s.get("label", ""))))
         return free_seats
 
+    def get_all_seats(
+        self, room_id: str, timeout: Optional[float] = None
+    ) -> List[Dict[str, Any]]:
+        """返回指定区域的全部座位（含已占用），含 id 与 label。
+
+        数据来自官网座位布局接口 querySeatLayout；响应 data 是「JSON + _updVersion_N」拼接串。
+        """
+        res = self.api_post(
+            f"/static/frontApi/res/querySeatLayout/{room_id}/0", {}, timeout=timeout
+        )
+        if not res.get("status"):
+            raise RuntimeError(f"查询座位列表失败: {res}")
+        raw = res.get("data")
+        layout: Any = {}
+        if isinstance(raw, str) and raw.strip():
+            try:
+                layout, _ = json.JSONDecoder().raw_decode(raw.lstrip())
+            except ValueError:
+                layout = {}
+        elif isinstance(raw, dict):
+            layout = raw
+        seats: List[Dict[str, Any]] = []
+        for obj in layout.get("objects") or []:
+            if not isinstance(obj, dict):
+                continue
+            seat = obj.get("seat")
+            if not isinstance(seat, dict):
+                continue
+            sid = str(seat.get("id") or "").strip()
+            if not sid:
+                continue
+            seats.append({"id": sid, "label": str(seat.get("label") or sid).strip()})
+        seats.sort(key=lambda s: _natural_sort_key(s["label"]))
+        return seats
+
     def check_captcha_required(self, timeout: Optional[float] = None) -> bool:
         """检查当前预约是否要求滑块验证码（不尝试绕过验证码）。"""
         mack_captcha = str(self.sys_set.get("mackCaptcha", "0"))
@@ -616,7 +724,37 @@ class CCNULibraryClient:
         return cur.get("data"), (last.get("data") or [])
 
     def cancel_reservation(self, reservation_id: str) -> Dict[str, Any]:
+        """取消预约（仅适用于未开始的预约 RESERVE，已签到使用中会被官网拒绝）。"""
         return self.api_post(f"/static/frontApi/make/cancel/{reservation_id}", {})
+
+    def stop_reservation(self) -> Dict[str, Any]:
+        """结束当前座位使用（已签到/使用中 CHECK_IN，对应官网「结束使用」）。"""
+        return self.api_post("/static/frontApi/make/stop", {})
+
+
+# 当前预约处于「使用中」时官网不给取消，只能结束使用
+IN_USE_RESERVATION_STATUSES = ("CHECK_IN", "LEAVE_EARLY", "AWAY")
+
+
+def is_reservation_in_use(cur: Any) -> bool:
+    """判断当前预约是否处于使用中（需走「结束使用」而非「取消预约」）。"""
+    if not isinstance(cur, dict):
+        return False
+    status = str(cur.get("status") or "").strip().upper()
+    if status in IN_USE_RESERVATION_STATUSES:
+        return True
+    if status == "RESERVE":
+        return False
+    return bool(cur.get("isSign"))
+
+
+def end_current_reservation(
+    client: "CCNULibraryClient", cur: Dict[str, Any]
+) -> Dict[str, Any]:
+    """结束当前预约：使用中的走「结束使用」，未开始的走「取消预约」。"""
+    if is_reservation_in_use(cur):
+        return client.stop_reservation()
+    return client.cancel_reservation(str(cur.get("id")))
 
 
 def _natural_sort_key(text: str) -> List[Any]:
@@ -735,7 +873,7 @@ def attempt_book_once(
                 )
             msg = str(res.get("message") or res)
             log(f"  座位 {c_label} 预约未成功: {msg}")
-            if any(k in msg for k in ("已有预约", "黑名单", "违约", "未到预约时间", "验证码")):
+            if any(k in msg for k in HARD_STOP_KEYWORDS):
                 if "未到预约时间" in msg:
                     return False, msg
                 return True, f"预约中止: {msg}"
@@ -909,6 +1047,8 @@ def cmd_book(args: argparse.Namespace, cfg: Dict[str, Any]) -> None:
         )
         log(msg)
         if done:
+            if not args.dry_run:
+                notify_success("图书馆预约成功", msg)
             return
         if i < retries:
             time.sleep(args.interval)
@@ -974,6 +1114,8 @@ def cmd_snipe(args: argparse.Namespace, cfg: Dict[str, Any]) -> None:
             )
             log(msg)
             if done:
+                if not args.dry_run:
+                    notify_success("图书馆预约成功", msg)
                 return
         except PermissionError:
             log("会话过期，尝试重新登录...")

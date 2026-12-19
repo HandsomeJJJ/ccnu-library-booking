@@ -8,13 +8,15 @@
 在访达（Finder）中打开项目目录，直接双击以下任意一个即可自动打开图形界面（`http://127.0.0.1:18520`）：
 
 - **`南湖图书馆预约助手.app`**（推荐：无终端黑窗，可直接拖到程序坞 Dock 一键打开）
-- **`一键启动.command`**（带终端日志窗口）
+- **`一键启动_Mac.command`**（带终端日志窗口）
+
+两个入口都会自动探测已装好依赖的 Python；若都没有会用 `pip --user` 自动安装 `requests` / `cryptography`。
 
 ### Windows
-把整个 `ccnu-library-booking` 文件夹复制到 Windows 电脑（需已安装 Python 3），双击以下任意一个即可一键启动：
+把整个 `ccnu-library-booking` 文件夹复制到 Windows 电脑（需已安装 Python 3 并勾选 "Add Python to PATH"），双击以下任意一个即可一键启动：
 
-- **`一键启动_Windows.bat`**（推荐首次使用：自动检测 Python 3，若缺少 `requests` / `cryptography` 会自动安装依赖并打开图形界面）
-- **`一键启动_Windows无黑窗.vbs`**（装好依赖后使用：后台静默启动，无命令行黑窗，直接弹出浏览器界面）
+- **`一键启动_Windows.bat`**（带命令行窗口，首次使用推荐：自动装依赖并打开图形界面）
+- **`一键启动_Windows无黑窗.vbs`**（后台静默启动，无黑窗，同样会自动装依赖；出错信息写入 `.gui_app.log`）
 
 也可以在任意系统的终端中手动启动：
 ```bash
@@ -22,16 +24,35 @@ pip install -r requirements.txt
 python3 gui_app.py   # Windows 可用 python gui_app.py
 ```
 
+### 发给别的电脑（打包注意事项）
+
+依赖会自动安装，但**目标电脑需已装 Python 3**；账号密码（`config.json`）不要随文件发送，对方在界面里自己填即可。
+
+必须**整包发送**，以下文件要齐全，缺一不可：
+- `gui_app.py`、`ccnu_seat.py`、`ui.html`、`requirements.txt`
+- `一键启动_Mac.command`、`_launch_helper.sh`、`南湖图书馆预约助手.app`（macOS）
+- `一键启动_Windows.bat`、`一键启动_Windows无黑窗.vbs`、`_win_bootstrap.bat`（Windows）
+
+> ⚠️ **macOS 执行位问题**：`.command` 和 `.app/Contents/MacOS/launch` 需要可执行权限。用微信 / 邮件 / 部分 zip 工具发送会丢掉这个权限，导致双击报 `permission denied`。
+> - 推荐用 **macOS 自带的"压缩"**（右键文件夹 → 压缩）或 `ditto -c -k --sequesterRsrc 源目录 目标.zip` 打包，可保留权限。
+> - 若对方收到后仍提示无权限，让对方在终端执行：
+>   ```bash
+>   chmod +x 一键启动_Mac.command "南湖图书馆预约助手.app/Contents/MacOS/launch"
+>   ```
+> - `.app` 必须整个文件夹一起发，只发里面的 `launch` 文件无效。
+
 界面按功能划分为三大独立区块，各带说明、参数与启动/停止按钮：
 
 - 点击选择 **今天 / 明天（18:00 开放） / 自定义日期**，以及快捷时段与 30 分钟步长下拉框
 - 点击南湖分馆 8 个区域卡片设置**抢座优先级（#1, #2...）**，实时查看各区空闲座位数与具体空位号
+- **💾 优先 / 排除座位号按账号自动保存**：修改输入或从座位列表点选后自动保存到当前账号；切换账号会自动加载该账号自己的偏好
 - **⏰ 定时准点抢座**：固定时刻（默认 18:00）开抢次日座位，提前 30 秒登录预热、实时倒计时、抗服务器卡顿高频重试
 - **⚡ 立即预约 / 捡漏**：立刻扫描空位并预约，适合临时找座或蹲退座
-- **🎯 蹲点换座（新增）**：持续监控目标座位，一旦空出即**自动取消现有预约并改约**到新座位；可指定目标座位号，留空则按区域优先级蹲任意空位
+- **🎯 蹲点换座（新增）**：持续监控目标座位，一旦空出即**自动结束当前座位并改约**到新座位（使用中走「结束使用」，未开始走「取消预约」）；可指定目标座位号，留空则按区域优先级蹲任意空位
 - **演练模式**（不真提交）、查看当前生效预约并一键取消、保存多账号与偏好区域
+- **🔔 抢座成功系统通知**：真实预约成功后弹出桌面通知（支持 macOS / Windows），切到其他软件窗口也能第一时间看到；演练模式不通知
 
-> ⚠️ 蹲点换座会先取消你现有的预约再预约新座位。若目标座位被他人抢先，原预约可能无法恢复，请知悉。
+> ⚠️ 蹲点换座会先结束你当前的座位（使用中结束使用，未开始则取消预约）再预约新座位。若目标座位被他人抢先，原座位可能无法恢复，请知悉。
 
 ## 南湖分馆区域列表
 
@@ -56,10 +77,23 @@ python3 gui_app.py   # Windows 可用 python gui_app.py
 {
   "username": "你的学号",
   "password": "你的密码",
+  "accounts": [
+    {
+      "username": "你的学号",
+      "password": "你的密码",
+      "label": "主账号",
+      "enabled": true,
+      "preferred_seats": ["N2001"],
+      "excluded_seats": ["N2003"]
+    }
+  ],
   "default_areas": ["2f-open", "2f-booth"],
-  "preferred_seats": []
+  "preferred_seats": ["N2001"],
+  "excluded_seats": ["N2003"]
 }
 ```
+
+> 优先 / 排除座位号保存在各账号自己的 `preferred_seats` / `excluded_seats` 中（界面修改自动保存）；顶层同名字段仅作主账户镜像，兼容旧版配置与命令行读取，旧的顶层配置会在首次保存时自动迁移到主账户。
 
 也可以通过环境变量 `CCNU_USERNAME`、`CCNU_PASSWORD` 或命令行 `-u` / `-p` / `--token` 覆盖。
 

@@ -36,10 +36,18 @@ CONFIG_PATH = BASE_DIR / "config.json"
 UI_HTML_PATH = BASE_DIR / "ui.html"
 DEFAULT_PORT = 18520
 
-# 明确不可通过重试解决的中止类错误关键词
-HARD_STOP_KEYWORDS = ("已有预约", "黑名单", "违约", "验证码", "不在开放")
-# 明确表示当前目标座位已被他人抢走/不可用，应立即换座而无需继续坚持
-SEAT_TAKEN_KEYWORDS = ("已被预约", "已被占用", "已占用", "不可预约", "已被选", "不存在")
+def _clean_seat_codes(value: Any) -> List[str]:
+    """清洗座位号列表：去空白、去重（不区分大小写），保持顺序。"""
+    if not isinstance(value, (list, tuple)):
+        return []
+    out: List[str] = []
+    seen: Set[str] = set()
+    for item in value:
+        s = str(item).strip()
+        if s and s.upper() not in seen:
+            seen.add(s.upper())
+            out.append(s)
+    return out
 
 
 class BookingTaskManager:
@@ -54,6 +62,7 @@ class BookingTaskManager:
 
         self.status: str = "idle"  # idle | waiting | running | success | failed | stopped
         self.mode: str = ""
+        self.dry_run: bool = False
         self.summary: str = ""
         self.target_ts: Optional[float] = None
         self.logs: List[Dict[str, str]] = []
@@ -107,6 +116,8 @@ class BookingTaskManager:
                     "password": pwd,
                     "label": label,
                     "enabled": bool(item.get("enabled", True)),
+                    "preferred_seats": _clean_seat_codes(item.get("preferred_seats")),
+                    "excluded_seats": _clean_seat_codes(item.get("excluded_seats")),
                 })
         if not result and fallback_user and fallback_pass:
             result.append({
@@ -114,6 +125,8 @@ class BookingTaskManager:
                 "password": fallback_pass,
                 "label": fallback_user,
                 "enabled": True,
+                "preferred_seats": [],
+                "excluded_seats": [],
             })
         return result
 
@@ -121,17 +134,57 @@ class BookingTaskManager:
         cfg = core.load_config(CONFIG_PATH)
         username = str(cfg.get("username", "")).strip()
         password = str(cfg.get("password", ""))
-        accounts = self._normalize_accounts(cfg.get("accounts"), username, password)
+        legacy_preferred = _clean_seat_codes(cfg.get("preferred_seats"))
+        legacy_excluded = _clean_seat_codes(cfg.get("excluded_seats"))
+
+        raw_accounts = cfg.get("accounts")
+        if not isinstance(raw_accounts, list):
+            raw_accounts = []
+            if username and password:
+                raw_accounts = [{
+                    "username": username, "password": password,
+                    "label": username, "enabled": True,
+                }]
+        raw_accounts = [dict(a) if isinstance(a, dict) else a for a in raw_accounts]
+        # 旧版配置只有顶层 preferred_seats/excluded_seats：迁移到主账户
+        primary_user = username
+        if not primary_user:
+            primary_user = next(
+                (
+                    str(a.get("username", "")).strip()
+                    for a in raw_accounts
+                    if isinstance(a, dict) and str(a.get("username", "")).strip()
+                ),
+                "",
+            )
+        for a in raw_accounts:
+            if not isinstance(a, dict) or str(a.get("username", "")).strip() != primary_user:
+                continue
+            a.setdefault("preferred_seats", legacy_preferred)
+            a.setdefault("excluded_seats", legacy_excluded)
+
+        accounts = self._normalize_accounts(raw_accounts, username, password)
         if not username and accounts:
             username = accounts[0]["username"]
             password = accounts[0]["password"]
+
+        # 顶层字段作为主账户偏好的镜像，兼容旧版 CLI 读取
+        primary = next((a for a in accounts if a["username"] == username), None)
+        if primary is None and accounts:
+            primary = accounts[0]
+        preferred_seats = (
+            list(primary.get("preferred_seats", [])) if primary else legacy_preferred
+        )
+        excluded_seats = (
+            list(primary.get("excluded_seats", [])) if primary else legacy_excluded
+        )
         return {
             "username": username,
             "password": password,
             "accounts": accounts,
             "default_areas": cfg.get("default_areas", ["2f-open", "2f-booth"]),
-            "preferred_seats": cfg.get("preferred_seats", []),
-            "excluded_seats": cfg.get("excluded_seats", []),
+            "preferred_seats": preferred_seats,
+            "excluded_seats": excluded_seats,
             "campus": cfg.get("campus", "nanhu"),
         }
 
@@ -143,13 +196,16 @@ class BookingTaskManager:
 
         if "accounts" in data:
             accounts = self._normalize_accounts(data.get("accounts"))
-            primary = next((a for a in accounts if a.get("enabled", True)), None) or (accounts[0] if accounts else None)
+            active_name = str(data.get("active_username") or data.get("username") or "").strip()
+            primary = next((a for a in accounts if active_name and a["username"] == active_name), None)
+            if primary is None:
+                primary = next((a for a in accounts if a.get("enabled", True)), None) or (accounts[0] if accounts else None)
             username = primary["username"] if primary else str(data.get("username", cur["username"])).strip()
             password = primary["password"] if primary else str(data.get("password", cur["password"]))
         else:
             username = str(data.get("username", cur["username"])).strip()
             password = str(data.get("password", cur["password"]))
-            accounts = list(cur["accounts"])
+            accounts = [dict(a) for a in cur["accounts"]]
             if username and password:
                 matched = False
                 for a in accounts:
@@ -158,19 +214,33 @@ class BookingTaskManager:
                         matched = True
                         break
                 if not matched:
-                    accounts.insert(0, {"username": username, "password": password, "label": username, "enabled": True})
+                    accounts.insert(0, {
+                        "username": username, "password": password, "label": username,
+                        "enabled": True, "preferred_seats": [], "excluded_seats": [],
+                    })
+
+        # 顶层字段镜像当前主账户偏好；未传 accounts 时允许直接更新主账户偏好（兼容旧调用）
+        primary_acc = next((a for a in accounts if a["username"] == username), None)
+        if primary_acc is None and accounts:
+            primary_acc = accounts[0]
+        if primary_acc is not None:
+            if "accounts" not in data and "preferred_seats" in data:
+                primary_acc["preferred_seats"] = _clean_seat_codes(data.get("preferred_seats"))
+            if "accounts" not in data and "excluded_seats" in data:
+                primary_acc["excluded_seats"] = _clean_seat_codes(data.get("excluded_seats"))
+            preferred_seats = list(primary_acc.get("preferred_seats", []))
+            excluded_seats = list(primary_acc.get("excluded_seats", []))
+        else:
+            preferred_seats = _clean_seat_codes(data.get("preferred_seats", cur["preferred_seats"]))
+            excluded_seats = _clean_seat_codes(data.get("excluded_seats", cur["excluded_seats"]))
 
         new_cfg = {
             "username": username,
             "password": password,
             "accounts": accounts,
             "default_areas": list(data.get("default_areas", cur["default_areas"])),
-            "preferred_seats": [
-                s.strip() for s in data.get("preferred_seats", cur["preferred_seats"]) if str(s).strip()
-            ],
-            "excluded_seats": [
-                s.strip() for s in data.get("excluded_seats", cur["excluded_seats"]) if str(s).strip()
-            ],
+            "preferred_seats": preferred_seats,
+            "excluded_seats": excluded_seats,
             "campus": campus,
         }
         with CONFIG_PATH.open("w", encoding="utf-8") as f:
@@ -179,6 +249,40 @@ class BookingTaskManager:
             if new_cfg["username"] != self._client_username or new_cfg["password"] != cur["password"]:
                 self._client = None
                 self._client_username = None
+        return new_cfg
+
+    def update_account_prefs(
+        self,
+        username: str,
+        preferred_seats: Any,
+        excluded_seats: Any,
+    ) -> Dict[str, Any]:
+        """保存指定账号的优选/排除座位号（自动保存用，不影响当前登录及其他字段）。"""
+        cfg = self.load_config()
+        uname = str(username or cfg.get("username") or "").strip()
+        if not uname:
+            raise ValueError("缺少账号学号")
+        accounts = [dict(a) for a in cfg.get("accounts", [])]
+        target = next((a for a in accounts if a["username"] == uname), None)
+        if target is None:
+            raise ValueError(f"未找到已保存账号 {uname}")
+        target["preferred_seats"] = _clean_seat_codes(preferred_seats)
+        target["excluded_seats"] = _clean_seat_codes(excluded_seats)
+
+        new_cfg = {
+            "username": cfg.get("username", ""),
+            "password": cfg.get("password", ""),
+            "accounts": accounts,
+            "default_areas": list(cfg.get("default_areas", [])),
+            "preferred_seats": list(cfg.get("preferred_seats", [])),
+            "excluded_seats": list(cfg.get("excluded_seats", [])),
+            "campus": cfg.get("campus", "nanhu"),
+        }
+        if uname == new_cfg["username"]:
+            new_cfg["preferred_seats"] = list(target["preferred_seats"])
+            new_cfg["excluded_seats"] = list(target["excluded_seats"])
+        with CONFIG_PATH.open("w", encoding="utf-8") as f:
+            json.dump(new_cfg, f, ensure_ascii=False, indent=2)
         return new_cfg
 
     def get_client(self, force_relogin: bool = False) -> core.CCNULibraryClient:
@@ -240,10 +344,12 @@ class BookingTaskManager:
             self._client = client
             self._client_username = acc["username"]
 
-        # 同步将主账号切换为该账户，刷新后仍保持当前视角
+        # 同步将主账号切换为该账户，刷新后仍保持当前视角；顶层偏好镜像该账户
         new_cfg = dict(cfg)
         new_cfg["username"] = acc["username"]
         new_cfg["password"] = acc["password"]
+        new_cfg["preferred_seats"] = list(acc.get("preferred_seats", []))
+        new_cfg["excluded_seats"] = list(acc.get("excluded_seats", []))
         with CONFIG_PATH.open("w", encoding="utf-8") as f:
             json.dump(new_cfg, f, ensure_ascii=False, indent=2)
 
@@ -251,6 +357,8 @@ class BookingTaskManager:
             "username": info.get("username") or acc["username"],
             "fullName": info.get("fullName") or acc.get("label") or acc["username"],
             "label": acc.get("label") or acc["username"],
+            "preferred_seats": list(acc.get("preferred_seats", [])),
+            "excluded_seats": list(acc.get("excluded_seats", [])),
         }
 
     def with_client(self, fn):
@@ -331,17 +439,27 @@ class BookingTaskManager:
             cfg = self.load_config()
             area_specs = params.get("areas") or cfg.get("default_areas") or ["2f-open", "2f-booth"]
             areas = core.resolve_areas(area_specs)
-            preferred = [str(x).strip() for x in (params.get("prefer") or []) if str(x).strip()]
+            active_acc = next(
+                (a for a in cfg.get("accounts", []) if a["username"] == cfg.get("username")),
+                None,
+            )
+            if params.get("prefer") is not None:
+                preferred = _clean_seat_codes(params.get("prefer"))
+            elif active_acc is not None:
+                preferred = list(active_acc.get("preferred_seats", []))
+            else:
+                preferred = _clean_seat_codes(cfg.get("preferred_seats"))
             # 蹲点目标座位：优先使用专门的 watch_targets，否则回退到 prefer
-            watch_targets = [
-                str(x).strip() for x in (params.get("watch_targets") or []) if str(x).strip()
-            ]
+            watch_targets = _clean_seat_codes(params.get("watch_targets"))
             if not watch_targets:
                 watch_targets = list(preferred)
             raw_exclude = params.get("exclude")
             if raw_exclude is None:
-                raw_exclude = cfg.get("excluded_seats", [])
-            excluded = [str(x).strip() for x in raw_exclude if str(x).strip()]
+                if active_acc is not None:
+                    raw_exclude = active_acc.get("excluded_seats", [])
+                else:
+                    raw_exclude = cfg.get("excluded_seats", [])
+            excluded = _clean_seat_codes(raw_exclude)
             dry_run = bool(params.get("dry_run", False))
 
             # 解析本次要抢座的账户列表
@@ -387,6 +505,7 @@ class BookingTaskManager:
             self.seat_timeout = seat_timeout
             self.total_duration = total_duration
             self.mode = "watch" if is_watch else ("snipe" if is_snipe else "book")
+            self.dry_run = dry_run
             self.status = "waiting" if (target_dt and target_dt > dt.datetime.now()) else "running"
             self.target_ts = target_dt.timestamp() if target_dt else None
             acct_desc = "、".join(a.get("label") or a["username"] for a in selected_accounts)
@@ -460,7 +579,7 @@ class BookingTaskManager:
             if self.mode == "watch":
                 target_desc = "、".join(watch_targets) if watch_targets else "所选区域任意空位"
                 self.add_log(
-                    f"[蹲点模式] 目标座位: {target_desc} | 一旦出现即取消现有预约并改约 | "
+                    f"[蹲点模式] 目标座位: {target_desc} | 一旦出现即结束当前座位并改约 | "
                     f"扫描间隔 {interval}s | 请求超时 {req_timeout}s | 总时长 {dur_label}"
                 )
             else:
@@ -766,11 +885,11 @@ class BookingTaskManager:
                             return True, msg
 
                         err_msg = str(res.get("message") or res)
-                        if any(k in err_msg for k in HARD_STOP_KEYWORDS):
+                        if any(k in err_msg for k in core.HARD_STOP_KEYWORDS):
                             msg = f"[{tag}] 预约中止: {err_msg}"
                             self.add_log(msg, "warn")
                             return False, msg
-                        if any(k in err_msg for k in SEAT_TAKEN_KEYWORDS):
+                        if any(k in err_msg for k in core.SEAT_TAKEN_KEYWORDS):
                             seat_taken_early = True
                             self.add_log(
                                 f"  [{tag}][{seat_label}] {err_msg}，立即切换下一备选座位...",
@@ -897,7 +1016,7 @@ class BookingTaskManager:
         dry_run: bool,
         claimed_seat_ids: Set[str],
     ) -> Tuple[bool, str]:
-        """蹲点换座：持续扫描目标座位，一旦出现即取消现有预约并改约。"""
+        """蹲点换座：持续扫描目标座位，一旦出现即结束当前座位（使用中结束使用，未开始取消预约）并改约。"""
         username = account["username"]
         password = account["password"]
         tag = account.get("label") or username
@@ -995,10 +1114,13 @@ class BookingTaskManager:
                 self.add_log(msg, "success")
                 return True, msg
 
+            in_use = bool(cur_id and core.is_reservation_in_use(cur))
+            end_action = "结束当前座位使用" if in_use else "取消现有预约"
+
             if dry_run:
                 msg = (
                     f"[{tag}] [演练成功] 检测到目标座位 {area.name} {seat_label}，"
-                    f"将取消现有预约（{cur_label or '无'}）并改约。"
+                    f"将{end_action}（{cur_label or '无'}）并改约。"
                 )
                 self.add_log(msg, "success")
                 return True, msg
@@ -1015,23 +1137,28 @@ class BookingTaskManager:
 
             self.add_log(
                 f"[{tag}] 🎯 目标出现！[{area.name}] 座位 {seat_label}（蹲点目标: {target_desc}）"
-                + (f"，将先取消现有预约 {cur_label}" if cur_id else "，当前无预约可直接预约"),
+                + (f"，将先{end_action} {cur_label}" if cur_id else "，当前无预约可直接预约"),
                 "info",
             )
 
-            # 1) 先取消现有预约（如有）
+            # 1) 先结束当前占用（已签到使用中走「结束使用」，未开始走「取消预约」）
             if cur_id:
                 try:
-                    cancel_res = client.cancel_reservation(cur_id)
+                    cancel_res = core.end_current_reservation(client, cur)
                     if not cancel_res.get("status"):
                         err_msg = str(cancel_res.get("message") or cancel_res)
-                        self.add_log(f"[{tag}] 取消现有预约失败: {err_msg}，暂不改约，继续蹲点。", "warn")
+                        self.add_log(
+                            f"[{tag}] {end_action}失败: {err_msg}，暂不改约，继续蹲点。", "warn"
+                        )
                         with self._lock:
                             claimed_seat_ids.discard(seat_id)
                         tried_target_ids.add(seat_id)
                         self._stop_event.wait(interval)
                         continue
-                    self.add_log(f"[{tag}] 现有预约 {cur_label or cur_id} 已取消，立即预约新座位...", "success")
+                    done_word = "当前座位使用已结束" if in_use else "现有预约已取消"
+                    self.add_log(
+                        f"[{tag}] {done_word}（{cur_label or cur_id}），立即预约新座位...", "success"
+                    )
                 except PermissionError:
                     new_client = self._login_account_with_retry(username, password, tag, force_relogin=True)
                     if new_client is None:
@@ -1040,14 +1167,14 @@ class BookingTaskManager:
                         return False, f"[{tag}] 重新登录失败"
                     client = new_client
                 except Exception as exc:
-                    self.add_log(f"[{tag}] 取消现有预约异常: {exc}，继续蹲点。", "warn")
+                    self.add_log(f"[{tag}] {end_action}异常: {exc}，继续蹲点。", "warn")
                     with self._lock:
                         claimed_seat_ids.discard(seat_id)
                     tried_target_ids.add(seat_id)
                     self._stop_event.wait(interval)
                     continue
 
-            # 2) 预约新座位（短窗口内快速重试，覆盖取消后的抢占窗口）
+            # 2) 预约新座位（短窗口内快速重试，覆盖结束后座位释放的抢占窗口）
             book_deadline = time.monotonic() + max(2.0, min(req_timeout * 3, 6.0))
             booked = False
             book_err = ""
@@ -1065,10 +1192,10 @@ class BookingTaskManager:
                         booked = True
                         break
                     book_err = str(res.get("message") or res)
-                    if any(k in book_err for k in SEAT_TAKEN_KEYWORDS):
+                    if any(k in book_err for k in core.SEAT_TAKEN_KEYWORDS):
                         self.add_log(f"[{tag}] 目标座位 {seat_label} 被他人抢先: {book_err}", "warn")
                         break
-                    # “已有预约”在刚取消后的短窗口内可能是服务端缓存，短暂重试而不是直接中止
+                    # “已有预约”在刚结束/取消后的短窗口内可能是服务端缓存，短暂重试而不是直接中止
                     if "已有预约" in book_err:
                         if seat_try <= 3:
                             self.add_log(f"[{tag}] 服务端仍提示已有预约（可能缓存），重试中...", "info")
@@ -1076,7 +1203,7 @@ class BookingTaskManager:
                             continue
                         self.add_log(f"[{tag}] 预约中止: {book_err}", "warn")
                         break
-                    if any(k in book_err for k in HARD_STOP_KEYWORDS):
+                    if any(k in book_err for k in core.HARD_STOP_KEYWORDS):
                         self.add_log(f"[{tag}] 预约中止: {book_err}", "warn")
                         break
                 except PermissionError:
@@ -1101,7 +1228,7 @@ class BookingTaskManager:
                 self.add_log(msg, "success")
                 return True, msg
 
-            # 预约新座位失败：尝试恢复原预约，避免“取消后无座”
+            # 预约新座位失败：原座位已结束/取消无法自动恢复，继续蹲点寻找下一个目标
             with self._lock:
                 claimed_seat_ids.discard(seat_id)
             tried_target_ids.add(seat_id)
@@ -1164,6 +1291,9 @@ class BookingTaskManager:
             already_logged = bool(self.logs and self.logs[-1].get("msg") == msg)
         if not already_logged:
             self.add_log(msg, level)
+        # 真实预约成功（非演练）时发系统通知，切到其他软件窗口也能看到
+        if status == "success" and not self.dry_run:
+            core.notify_success("图书馆预约成功", msg)
 
 
 manager = BookingTaskManager()
@@ -1226,6 +1356,7 @@ class GuiRequestHandler(BaseHTTPRequestHandler):
                         "ok": True,
                         "config": cfg,
                         "areas": areas,
+                        "reservation_status_map": core.RESERVATION_STATUS_MAP,
                         "active_username": manager._client_username or cfg.get("username", ""),
                     }
                 )
@@ -1286,17 +1417,30 @@ class GuiRequestHandler(BaseHTTPRequestHandler):
                 if date_str > dt.date.today().strftime("%Y-%m-%d") and start_min == -1:
                     start_min = core.OPEN_MINUTE
 
-                seats = manager.with_client(
-                    lambda c: c.get_free_seats(room_id, date_str, start_min, end_min)
-                )
+                def _fetch(client: core.CCNULibraryClient):
+                    free_seats = client.get_free_seats(room_id, date_str, start_min, end_min)
+                    try:
+                        all_seats = client.get_all_seats(room_id)
+                    except Exception:
+                        all_seats = [
+                            {"id": str(s.get("id")), "label": str(s.get("label", s.get("id")))}
+                            for s in free_seats
+                        ]
+                    return all_seats, free_seats
+
+                all_seats, free_seats = manager.with_client(_fetch)
+                free_ids = {str(s.get("id")) for s in free_seats}
+                # 以全量座位为准，标记每个座位当前是否空闲
+                seats = [
+                    {"id": str(s["id"]), "label": str(s["label"]), "free": str(s["id"]) in free_ids}
+                    for s in all_seats
+                ]
                 self._send_json(
                     {
                         "ok": True,
-                        "count": len(seats),
-                        "seats": [
-                            {"id": str(s.get("id")), "label": str(s.get("label", s.get("id")))}
-                            for s in seats[:120]
-                        ],
+                        "total": len(seats),
+                        "free_count": sum(1 for s in seats if s["free"]),
+                        "seats": seats,
                     }
                 )
                 return
@@ -1329,6 +1473,15 @@ class GuiRequestHandler(BaseHTTPRequestHandler):
             if path == "/api/account/switch":
                 user_info = manager.switch_active_account(body.get("username", ""))
                 self._send_json({"ok": True, "user": user_info, "active_username": user_info["username"]})
+                return
+
+            if path == "/api/account/prefs":
+                saved = manager.update_account_prefs(
+                    body.get("username", ""),
+                    body.get("preferred_seats", []),
+                    body.get("excluded_seats", []),
+                )
+                self._send_json({"ok": True, "config": saved})
                 return
 
             if path == "/api/task/book":

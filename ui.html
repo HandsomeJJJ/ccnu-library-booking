@@ -802,6 +802,36 @@
       background: var(--primary-soft);
     }
 
+    .seat-chip.taken {
+      background: #f1f5f9;
+      border-color: #e2e8f0;
+      color: #94a3b8;
+      text-decoration: line-through;
+    }
+
+    .seat-chip.taken:hover {
+      border-color: #cbd5e1;
+      color: #64748b;
+      background: #e2e8f0;
+    }
+
+    .legend-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 3px;
+      display: inline-block;
+    }
+
+    .legend-free {
+      background: #fff;
+      border: 1px solid #cbd5e1;
+    }
+
+    .legend-taken {
+      background: #f1f5f9;
+      border: 1px solid #e2e8f0;
+    }
+
     /* 倒计时 & 实时遥测面板 */
     .countdown-box {
       display: none;
@@ -1127,12 +1157,28 @@
             <label for="excludeInput" style="color:var(--red);">排除座位号（逗号隔开，任何情况都不选）</label>
             <input type="text" id="excludeInput" placeholder="如：N2003, N2004（永不选中）" />
           </div>
+          <div class="hint" id="prefsSaveHint" style="margin:0;">优先 / 排除座位号自动保存到当前账号</div>
         </div>
 
         <div id="seatDrawer" class="seat-drawer" style="margin-top:0; margin-bottom:12px;">
-          <div class="row" style="justify-content:space-between;">
-            <strong id="seatDrawerTitle" style="font-size:13px;">空位列表</strong>
-            <button class="btn btn-sm" onclick="closeSeatDrawer()">关闭</button>
+          <div class="row" style="justify-content:space-between; flex-wrap:nowrap; gap:8px;">
+            <strong id="seatDrawerTitle"
+              style="font-size:13px; flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">座位列表</strong>
+            <span class="hint"
+              style="display:inline-flex;align-items:center;gap:10px;flex-wrap:nowrap;white-space:nowrap;margin:0;flex-shrink:0;">
+              <label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;margin:0;font-weight:600;white-space:nowrap;">
+                <input type="checkbox" id="onlyFreeSeatsCheck" onchange="renderSeatChips()" /> 只查看空座位
+              </label>
+              <span id="seatLegend" style="display:inline-flex;gap:10px;align-items:center;font-size:12px;white-space:nowrap;">
+                <span style="display:inline-flex;align-items:center;gap:4px;">
+                  <span class="legend-dot legend-free"></span>空位
+                </span>
+                <span style="display:inline-flex;align-items:center;gap:4px;">
+                  <span class="legend-dot legend-taken"></span>已占用
+                </span>
+              </span>
+            </span>
+            <button class="btn btn-sm" onclick="closeSeatDrawer()" style="flex-shrink:0;">关闭</button>
           </div>
           <div class="hint"
             style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
@@ -1180,7 +1226,7 @@
           <button class="btn btn-sm" onclick="addOrUpdateAccount()">+ 添加 / 更新账户</button>
           <button class="btn btn-sm btn-primary" onclick="saveConfig()">保存全部配置</button>
         </div>
-        <div class="hint" style="margin:0;">会同步保存所有账户、默认校区、所选区域、优先座位号和排除座位号到 config.json</div>
+        <div class="hint" style="margin:0;">会同步保存所有账户、默认校区、所选区域到 config.json；优先 / 排除座位号自动保存到当前账号名下</div>
       </details>
     </section>
 
@@ -1289,7 +1335,7 @@
             <div class="func-icon">🎯</div>
             <div class="func-meta">
               <p class="func-title">蹲点换座 <span class="func-tag watch">新增</span></p>
-              <p class="func-desc">持续监控你想要的座位。一旦目标座位空出来，自动取消当前预约并改约到新座位，直到蹲到理想位置。</p>
+              <p class="func-desc">持续监控你想要的座位。一旦目标座位空出来，自动结束当前座位（使用中则结束使用，未开始则取消预约）并改约到新座位，直到蹲到理想位置。</p>
             </div>
           </div>
           <div class="row" style="margin-bottom: 14px;">
@@ -1311,7 +1357,7 @@
             <button class="btn btn-danger btn-lg" id="btnStopWatch" onclick="stopTask()" disabled>停止</button>
           </div>
           <div class="func-note warn" style="margin-top:12px;">
-            ⚠️ 换座会先取消你现有的预约再预约新座位；若目标座位被他人抢先，原预约可能无法恢复，请知悉。
+            ⚠️ 换座会先结束你当前的座位使用或取消现有预约，再预约新座位；若目标座位被他人抢先，原座位可能无法恢复，请知悉。
           </div>
           <div class="func-note info" style="margin-top:8px;">
             💡 目标座位号留空时，会按上方「区域优先级」蹲任意空位；填写后只蹲指定座位（可与上方「优先座位号」配合使用）。
@@ -1611,7 +1657,7 @@
               <div class="occ-bar"><div class="occ-fill" style="width:${pct}%;"></div></div>
               <div class="area-meta">
                 <span class="free-badge ${freeCls}">空闲 ${freeVal} / ${a.seat_total}</span>
-                <button class="btn btn-sm" onclick="event.stopPropagation(); openSeatDrawer('${a.room_id}', '${a.name}')">看空位号</button>
+                <button class="btn btn-sm" onclick="event.stopPropagation(); openSeatDrawer('${a.room_id}', '${a.name}')">看座位号</button>
               </div>
             </div>
           `;
@@ -1621,10 +1667,32 @@
       box.innerHTML = html;
     }
 
+    let drawerSeats = [];
+    let drawerAreaName = '';
+
+    function renderSeatChips() {
+      const chips = document.getElementById('seatChips');
+      const onlyFree = document.getElementById('onlyFreeSeatsCheck').checked;
+      const list = onlyFree ? drawerSeats.filter(s => s.free) : drawerSeats;
+      if (!drawerSeats.length) {
+        chips.innerHTML = '<span class="hint">该时间段暂无座位数据</span>';
+        return;
+      }
+      if (!list.length) {
+        chips.innerHTML = '<span class="hint">该时间段暂无空闲座位</span>';
+        return;
+      }
+      chips.innerHTML = list.map(s =>
+        `<button class="seat-chip ${s.free ? '' : 'taken'}" title="${s.free ? '空闲' : '已占用'}" onclick="onSeatChipClick('${s.label}')">${s.label}</button>`
+      ).join('');
+    }
+
     async function openSeatDrawer(roomId, areaName) {
       const drawer = document.getElementById('seatDrawer');
       const title = document.getElementById('seatDrawerTitle');
       const chips = document.getElementById('seatChips');
+      drawerSeats = [];
+      drawerAreaName = areaName;
       title.textContent = `${areaName} · 查询中...`;
       chips.innerHTML = '';
       drawer.classList.add('open');
@@ -1636,14 +1704,15 @@
         const res = await fetch(`/api/seats?room_id=${encodeURIComponent(roomId)}&date=${encodeURIComponent(date)}&start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`);
         const data = await res.json();
         if (!data.ok) throw new Error(data.error);
-        title.textContent = `${areaName} · 当前空闲 (${data.count} 个)`;
-        if (!data.seats.length) {
-          chips.innerHTML = '<span class="hint">该时间段暂无空闲座位</span>';
-          return;
-        }
-        chips.innerHTML = data.seats.map(s =>
-          `<button class="seat-chip" onclick="onSeatChipClick('${s.label}')">${s.label}</button>`
-        ).join('');
+        drawerSeats = (data.seats || []).map(s => ({
+          id: s.id,
+          label: s.label,
+          free: s.free !== false,
+        }));
+        const total = data.total != null ? data.total : drawerSeats.length;
+        const freeCount = data.free_count != null ? data.free_count : drawerSeats.filter(s => s.free).length;
+        title.textContent = `${areaName} · 共 ${total} 座，空闲 ${freeCount} 个`;
+        renderSeatChips();
       } catch (e) {
         title.textContent = `${areaName} · 查询失败`;
         chips.innerHTML = `<span class="hint" style="color:var(--red);">${e.message}</span>`;
@@ -1652,13 +1721,67 @@
 
     function closeSeatDrawer() { document.getElementById('seatDrawer').classList.remove('open'); }
 
+    function splitSeatCodes(value) {
+      return String(value || '').split(/[,，\s]+/).map(s => s.trim()).filter(Boolean);
+    }
+
+    function findSavedAccount(username) {
+      return savedAccounts.find(a => a.username === username) || null;
+    }
+
+    function applyAccountPrefsToInputs(acc) {
+      const pref = acc && Array.isArray(acc.preferred_seats) ? acc.preferred_seats : [];
+      const excl = acc && Array.isArray(acc.excluded_seats) ? acc.excluded_seats : [];
+      document.getElementById('preferInput').value = pref.join(', ');
+      document.getElementById('excludeInput').value = excl.join(', ');
+    }
+
+    let prefsSaveTimer = null;
+
+    function schedulePrefsAutoSave() {
+      clearTimeout(prefsSaveTimer);
+      prefsSaveTimer = setTimeout(autoSaveAccountPrefs, 500);
+    }
+
+    async function autoSaveAccountPrefs() {
+      const hint = document.getElementById('prefsSaveHint');
+      if (!activeUsername) {
+        if (hint) hint.textContent = '暂无账号，添加账号后将自动保存座位偏好';
+        return;
+      }
+      const acc = findSavedAccount(activeUsername);
+      if (!acc) return;
+      const preferred = splitSeatCodes(document.getElementById('preferInput').value);
+      const excluded = splitSeatCodes(document.getElementById('excludeInput').value);
+      acc.preferred_seats = preferred.slice();
+      acc.excluded_seats = excluded.slice();
+      if (hint) hint.textContent = '保存中...';
+      try {
+        const res = await fetch('/api/account/prefs', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            username: activeUsername,
+            preferred_seats: preferred,
+            excluded_seats: excluded,
+          }),
+        });
+        const data = await res.json();
+        if (!data.ok) throw new Error(data.error || '保存失败');
+        if (hint) hint.textContent = `已自动保存到账号：${acc.label || acc.username}`;
+      } catch (e) {
+        if (hint) hint.textContent = '自动保存失败';
+        showToast('座位偏好自动保存失败: ' + e.message);
+      }
+    }
+
     function onSeatChipClick(label) {
       const target = document.querySelector('input[name="seatPickTarget"]:checked')?.value || 'prefer';
       if (target === 'exclude') {
         const input = document.getElementById('excludeInput');
-        const list = input.value.split(/[,，\s]+/).map(s => s.trim()).filter(Boolean);
+        const list = splitSeatCodes(input.value);
         if (!list.includes(label)) list.push(label);
         input.value = list.join(', ');
+        schedulePrefsAutoSave();
         showToast(`已加入排除座位（永不选）：${label}`);
         return;
       }
@@ -1667,9 +1790,10 @@
 
     function addPreferredSeat(label) {
       const input = document.getElementById('preferInput');
-      const list = input.value.split(/[,，\s]+/).map(s => s.trim()).filter(Boolean);
+      const list = splitSeatCodes(input.value);
       if (!list.includes(label)) list.push(label);
       input.value = list.join(', ');
+      schedulePrefsAutoSave();
       showToast(`已加入优先/备选座位：${label}`);
     }
 
@@ -1741,6 +1865,12 @@
 
     async function switchActiveAccount(username) {
       closeAccountMenu();
+      // 切换前先把当前账号尚未落盘的座位偏好保存掉
+      if (prefsSaveTimer) {
+        clearTimeout(prefsSaveTimer);
+        prefsSaveTimer = null;
+        await autoSaveAccountPrefs();
+      }
       const badge = document.getElementById('userBadge');
       const prevText = badge.textContent;
       badge.textContent = '切换中...';
@@ -1755,6 +1885,16 @@
         activeUsername = data.active_username || username;
         const u = data.user || {};
         badge.textContent = `${u.fullName || u.label || ''} (${u.username || username}) ▾`;
+        const acc = findSavedAccount(activeUsername);
+        if (acc) {
+          if (Array.isArray(u.preferred_seats)) acc.preferred_seats = u.preferred_seats.slice();
+          if (Array.isArray(u.excluded_seats)) acc.excluded_seats = u.excluded_seats.slice();
+          applyAccountPrefsToInputs(acc);
+        } else {
+          applyAccountPrefsToInputs({ preferred_seats: u.preferred_seats, excluded_seats: u.excluded_seats });
+        }
+        const hint = document.getElementById('prefsSaveHint');
+        if (hint) hint.textContent = `已自动保存到账号：${(acc && (acc.label || acc.username)) || activeUsername}`;
         renderAccountMenu();
         showToast(`已切换当前账户：${u.fullName || u.label || username}`);
         await refreshAll();
@@ -1813,6 +1953,8 @@
           password,
           label: label || username,
           enabled: true,
+          preferred_seats: [],
+          excluded_seats: [],
         });
       }
       labelEl.value = '';
@@ -1838,17 +1980,33 @@
       const data = await res.json();
       if (!data.ok) return;
       allAreas = data.areas || [];
+      resvStatusMap = data.reservation_status_map || {};
       const cfg = data.config || {};
       savedAccounts = (cfg.accounts || []).map(a => ({
         username: a.username || '',
         password: a.password || '',
         label: a.label || a.username || '',
         enabled: a.enabled !== false,
+        preferred_seats: Array.isArray(a.preferred_seats) ? a.preferred_seats.slice() : [],
+        excluded_seats: Array.isArray(a.excluded_seats) ? a.excluded_seats.slice() : [],
       }));
       activeUsername = data.active_username || cfg.username || (savedAccounts[0] ? savedAccounts[0].username : '');
       renderAccountLists();
-      document.getElementById('preferInput').value = (cfg.preferred_seats || []).join(', ');
-      document.getElementById('excludeInput').value = (cfg.excluded_seats || []).join(', ');
+      const activeAcc = savedAccounts.find(a => a.username === activeUsername) || savedAccounts[0];
+      if (activeAcc) {
+        applyAccountPrefsToInputs(activeAcc);
+      } else {
+        applyAccountPrefsToInputs({
+          preferred_seats: cfg.preferred_seats || [],
+          excluded_seats: cfg.excluded_seats || [],
+        });
+      }
+      const prefsHint = document.getElementById('prefsSaveHint');
+      if (prefsHint) {
+        prefsHint.textContent = activeAcc
+          ? `优先 / 排除座位号自动保存到当前账号：${activeAcc.label || activeAcc.username}`
+          : '优先 / 排除座位号自动保存到当前账号';
+      }
       selectedAliases = (cfg.default_areas || ['2f-open', '2f-booth']).slice();
       switchCampus(cfg.campus || 'nanhu');
     }
@@ -1857,12 +2015,20 @@
       if (!silent) {
         if (!collectPendingAccountFromInputs(false)) return;
       }
+      const preferred = splitSeatCodes(document.getElementById('preferInput').value);
+      const excluded = splitSeatCodes(document.getElementById('excludeInput').value);
+      const activeAcc = findSavedAccount(activeUsername);
+      if (activeAcc) {
+        activeAcc.preferred_seats = preferred.slice();
+        activeAcc.excluded_seats = excluded.slice();
+      }
       const payload = {
+        active_username: activeUsername,
         accounts: savedAccounts,
         campus: currentCampus,
         default_areas: selectedAliases.length ? selectedAliases : ['2f-open', '2f-booth'],
-        preferred_seats: document.getElementById('preferInput').value.split(/[,，\s]+/).map(s => s.trim()).filter(Boolean),
-        excluded_seats: document.getElementById('excludeInput').value.split(/[,，\s]+/).map(s => s.trim()).filter(Boolean),
+        preferred_seats: preferred,
+        excluded_seats: excluded,
       };
       try {
         const res = await fetch('/api/config', {
@@ -1876,6 +2042,8 @@
               password: a.password || '',
               label: a.label || a.username || '',
               enabled: a.enabled !== false,
+              preferred_seats: Array.isArray(a.preferred_seats) ? a.preferred_seats.slice() : [],
+              excluded_seats: Array.isArray(a.excluded_seats) ? a.excluded_seats.slice() : [],
             }));
             renderAccountLists();
           }
@@ -1917,42 +2085,13 @@
       }
     }
 
-    const RESV_STATUS_MAP = {
-      RESERVE: '已预约',
-      MAKE: '已预约',
-      CHECK_IN: '使用中',
-      CHECKIN: '使用中',
-      SIGN_IN: '使用中',
-      SIGNIN: '使用中',
-      IN_USE: '使用中',
-      USING: '使用中',
-      USE: '使用中',
-      LEAVE: '暂离',
-      TEMP_LEAVE: '暂离',
-      CANCEL: '已取消',
-      CANCELED: '已取消',
-      CANCELLED: '已取消',
-      FINISH: '已结束',
-      FINISHED: '已结束',
-      COMPLETE: '已结束',
-      COMPLETED: '已结束',
-      CHECK_OUT: '已结束',
-      CHECKOUT: '已结束',
-      END: '已结束',
-      OVER: '已结束',
-      TIMEOUT: '已超时',
-      EXPIRED: '已超时',
-      OVERDUE: '已超时',
-      NO_SIGN: '未签到/已违约',
-      VIOLATION: '已违约',
-      DEFAULT: '已违约',
-      BREACH: '已违约',
-    };
+    // 状态映射由后端 /api/config 下发（与 Python 端 RESERVATION_STATUS_MAP 同源）
+    let resvStatusMap = {};
 
     function formatResvStatus(status) {
       const raw = String(status || '').trim();
       if (!raw) return '未知';
-      return RESV_STATUS_MAP[raw.toUpperCase()] || raw;
+      return resvStatusMap[raw.toUpperCase()] || raw;
     }
 
     async function loadStatus() {
@@ -2174,6 +2313,9 @@
     }
 
     async function init() {
+      ['preferInput', 'excludeInput'].forEach(id => {
+        document.getElementById(id).addEventListener('input', schedulePrefsAutoSave);
+      });
       await loadConfig();
       setDateMode('tomorrow');
       await loadStatus();
