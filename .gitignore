@@ -1,0 +1,5 @@
+config.json
+.gui_app.log
+__pycache__/
+*.pyc
+.DS_Store

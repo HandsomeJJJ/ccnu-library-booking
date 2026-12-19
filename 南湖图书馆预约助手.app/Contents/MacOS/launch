@@ -1,0 +1,9 @@
+#!/bin/zsh
+APP_DIR="$(cd "$(dirname "$0")/../../.." && pwd)"
+PYTHON_BIN="/opt/homebrew/Caskroom/miniconda/base/bin/python3"
+if [ ! -x "$PYTHON_BIN" ]; then
+  PYTHON_BIN="$(command -v python3)"
+fi
+
+LOG_FILE="$APP_DIR/.gui_app.log"
+nohup "$PYTHON_BIN" "$APP_DIR/gui_app.py" >"$LOG_FILE" 2>&1 </dev/null &

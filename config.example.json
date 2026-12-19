@@ -1,0 +1,16 @@
+{
+  "username": "YOUR_STUDENT_ID",
+  "password": "YOUR_CAS_PASSWORD",
+  "accounts": [
+    {
+      "username": "YOUR_STUDENT_ID",
+      "password": "YOUR_CAS_PASSWORD",
+      "label": "本人",
+      "enabled": true
+    }
+  ],
+  "campus": "nanhu",
+  "default_areas": ["2f-open", "2f-booth"],
+  "preferred_seats": [],
+  "excluded_seats": []
+}

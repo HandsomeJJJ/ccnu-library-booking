@@ -1,0 +1,1950 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>华师图书馆 · 座位预约助手</title>
+  <style>
+    :root {
+      --bg: #f1f5f9;
+      --card: #ffffff;
+      --border: #e2e8f0;
+      --text: #0f172a;
+      --muted: #64748b;
+      --primary: #2563eb;
+      --primary-hover: #1d4ed8;
+      --primary-soft: #eff6ff;
+      --amber: #d97706;
+      --amber-hover: #b45309;
+      --amber-soft: #fffbeb;
+      --green: #059669;
+      --green-soft: #ecfdf5;
+      --red: #dc2626;
+      --red-soft: #fef2f2;
+      --radius: 16px;
+      --shadow: 0 4px 16px rgba(15, 23, 42, 0.05);
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+
+    /* 顶部栏 */
+    .topbar {
+      background: rgba(255, 255, 255, 0.92);
+      backdrop-filter: blur(12px);
+      border-bottom: 1px solid var(--border);
+      padding: 13px 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      position: sticky;
+      top: 0;
+      z-index: 30;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .brand-icon {
+      width: 40px;
+      height: 40px;
+      border-radius: 12px;
+      background: linear-gradient(135deg, #2563eb 0%, #4f46e5 100%);
+      color: #fff;
+      display: grid;
+      place-items: center;
+      font-size: 19px;
+      font-weight: 800;
+      box-shadow: 0 4px 10px rgba(37, 99, 235, 0.25);
+    }
+
+    .brand h1 {
+      margin: 0;
+      font-size: 17px;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+    }
+
+    .brand p {
+      margin: 0;
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    .top-actions {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .clock-pill {
+      font-variant-numeric: tabular-nums;
+      font-weight: 700;
+      font-size: 13px;
+      color: var(--primary);
+      background: var(--primary-soft);
+      padding: 6px 12px;
+      border-radius: 999px;
+    }
+
+    .user-pill {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      padding: 6px 12px;
+      border-radius: 999px;
+      font-size: 13px;
+      color: var(--text);
+    }
+
+    /* 主布局 */
+    .container {
+      max-width: 1280px;
+      margin: 20px auto;
+      padding: 0 20px 48px;
+      display: grid;
+      grid-template-columns: 1.2fr 1fr;
+      gap: 20px;
+      align-items: start;
+    }
+
+    @media (max-width: 980px) {
+      .container {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow);
+      padding: 18px 20px;
+      margin-bottom: 18px;
+    }
+
+    .card-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+
+    .card-title {
+      font-size: 15px;
+      font-weight: 700;
+      margin: 0;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .step-badge {
+      width: 22px;
+      height: 22px;
+      border-radius: 50%;
+      background: var(--primary-soft);
+      color: var(--primary);
+      font-size: 12px;
+      font-weight: 800;
+      display: inline-grid;
+      place-items: center;
+    }
+
+    .row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .field {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      flex: 1;
+      min-width: 110px;
+    }
+
+    .field label {
+      font-size: 12px;
+      color: var(--muted);
+      font-weight: 600;
+    }
+
+    input[type="text"],
+    input[type="password"],
+    input[type="date"],
+    input[type="number"],
+    select {
+      width: 100%;
+      padding: 9px 12px;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      font-size: 13.5px;
+      background: #fff;
+      color: var(--text);
+      outline: none;
+      transition: all 0.15s;
+    }
+
+    input:focus,
+    select:focus {
+      border-color: var(--primary);
+      box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
+    }
+
+    /* 按钮 */
+    .btn {
+      border: 1px solid var(--border);
+      background: #fff;
+      color: var(--text);
+      padding: 8px 14px;
+      border-radius: 10px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.15s;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+    }
+
+    .btn:hover:not(:disabled) {
+      background: #f8fafc;
+      border-color: #cbd5e1;
+    }
+
+    .btn:disabled {
+      opacity: 0.48;
+      cursor: not-allowed;
+    }
+
+    .btn-primary {
+      background: var(--primary);
+      border-color: var(--primary);
+      color: #fff;
+    }
+
+    .btn-primary:hover:not(:disabled) {
+      background: var(--primary-hover);
+    }
+
+    .btn-amber {
+      background: linear-gradient(135deg, #f59e0b, #d97706);
+      border-color: #d97706;
+      color: #fff;
+      box-shadow: 0 3px 10px rgba(217, 119, 6, 0.25);
+    }
+
+    .btn-amber:hover:not(:disabled) {
+      background: linear-gradient(135deg, #d97706, #b45309);
+    }
+
+    .btn-danger {
+      background: var(--red);
+      border-color: var(--red);
+      color: #fff;
+    }
+
+    .btn-danger:hover:not(:disabled) {
+      background: #b91c1c;
+    }
+
+    .btn-sm {
+      padding: 5px 10px;
+      font-size: 12px;
+      border-radius: 8px;
+    }
+
+    .btn-lg {
+      padding: 11px 20px;
+      font-size: 14px;
+      border-radius: 12px;
+    }
+
+    /* 模式切换 */
+    .mode-tabs {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+      background: var(--bg);
+      padding: 4px;
+      border-radius: 12px;
+      margin-bottom: 16px;
+    }
+
+    .mode-tab {
+      border: none;
+      background: transparent;
+      padding: 9px 12px;
+      border-radius: 9px;
+      font-size: 13.5px;
+      font-weight: 700;
+      color: var(--muted);
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+
+    .mode-tab.active {
+      background: #fff;
+      color: var(--text);
+      box-shadow: 0 1px 4px rgba(15, 23, 42, 0.08);
+    }
+
+    /* 日期与预设 */
+    .pill-group {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-bottom: 12px;
+    }
+
+    .pill {
+      padding: 6px 14px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: #fff;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      color: var(--text);
+      transition: all 0.15s;
+    }
+
+    .pill.active {
+      background: var(--primary);
+      border-color: var(--primary);
+      color: #fff;
+    }
+
+    .preset-pill {
+      padding: 4px 10px;
+      border-radius: 999px;
+      border: 1px solid #e2e8f0;
+      background: #f8fafc;
+      font-size: 12px;
+      color: #334155;
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+
+    .preset-pill:hover,
+    .preset-pill.active {
+      border-color: var(--primary);
+      color: var(--primary);
+      background: var(--primary-soft);
+    }
+
+    /* 优先级队列条 */
+    .queue-bar {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+      padding: 9px 12px;
+      border-radius: 11px;
+      background: #f8fafc;
+      border: 1px solid var(--border);
+      margin-bottom: 10px;
+      font-size: 12.5px;
+      max-height: 92px;
+      overflow-y: auto;
+    }
+
+    .areas-scroll {
+      max-height: 430px;
+      overflow-y: auto;
+      padding-right: 4px;
+    }
+
+    .seat-pref-box {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      padding: 10px 12px;
+      border-radius: 11px;
+      background: #f8fafc;
+      border: 1px solid var(--border);
+      margin-bottom: 12px;
+    }
+
+    @media (max-width: 680px) {
+      .seat-pref-box {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    /* 多账户选择与管理 */
+    .acct-picker {
+      padding: 10px 12px;
+      border-radius: 11px;
+      background: #f8fafc;
+      border: 1px solid var(--border);
+      margin-bottom: 12px;
+    }
+    .acct-picker-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 8px;
+      font-size: 12.5px;
+      font-weight: 700;
+      color: var(--text);
+    }
+    .acct-check-list {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .acct-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 10px;
+      border-radius: 999px;
+      border: 1.5px solid var(--border);
+      background: #fff;
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+    .acct-pill.checked {
+      border-color: var(--primary);
+      background: var(--primary-soft);
+      color: var(--primary);
+    }
+    .acct-manage-list {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      margin-bottom: 10px;
+    }
+    .acct-manage-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 7px 10px;
+      border-radius: 9px;
+      border: 1px solid var(--border);
+      background: #f8fafc;
+      font-size: 12.5px;
+    }
+
+    /* 右上角账户切换下拉菜单 */
+    .user-switcher {
+      position: relative;
+      display: inline-block;
+    }
+    .user-pill-btn {
+      cursor: pointer;
+      border: 1px solid #bfdbfe;
+      transition: all 0.15s;
+      font-family: inherit;
+    }
+    .user-pill-btn:hover {
+      background: #dbeafe;
+      border-color: #93c5fd;
+    }
+    .acct-menu {
+      position: absolute;
+      right: 0;
+      top: calc(100% + 6px);
+      min-width: 220px;
+      background: #fff;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      box-shadow: 0 10px 28px rgba(15, 23, 42, 0.14);
+      padding: 6px;
+      z-index: 60;
+      display: none;
+    }
+    .acct-menu.open {
+      display: block;
+    }
+    .acct-menu-title {
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--muted);
+      padding: 4px 8px 6px;
+    }
+    .acct-menu-item {
+      width: 100%;
+      border: none;
+      background: transparent;
+      text-align: left;
+      padding: 8px 10px;
+      border-radius: 8px;
+      font-size: 12.5px;
+      color: var(--text);
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-family: inherit;
+    }
+    .acct-menu-item:hover {
+      background: #f1f5f9;
+    }
+    .acct-menu-item.active {
+      background: var(--primary-soft);
+      color: var(--primary);
+      font-weight: 700;
+    }
+    .acct-menu-divider {
+      height: 1px;
+      background: var(--border);
+      margin: 5px 4px;
+    }
+
+    .queue-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: var(--primary-soft);
+      color: var(--primary);
+      font-weight: 700;
+      font-size: 12px;
+    }
+
+    .queue-chip button {
+      border: none;
+      background: transparent;
+      color: var(--primary);
+      cursor: pointer;
+      font-weight: 800;
+      padding: 0 2px;
+      font-size: 13px;
+    }
+
+    /* 区域卡片 */
+    .floor-label {
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--muted);
+      margin: 12px 0 8px;
+    }
+
+    .area-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 10px;
+    }
+
+    @media (max-width: 600px) {
+      .area-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .area-card {
+      border: 1.5px solid var(--border);
+      border-radius: 13px;
+      padding: 11px 13px;
+      cursor: pointer;
+      transition: all 0.15s;
+      background: #fff;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+
+    .area-card:hover {
+      border-color: #93c5fd;
+      transform: translateY(-1px);
+    }
+
+    .area-card.selected {
+      border-color: var(--primary);
+      background: var(--primary-soft);
+      box-shadow: 0 2px 8px rgba(37, 99, 235, 0.12);
+    }
+
+    .area-top {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 6px;
+    }
+
+    .area-name {
+      font-size: 13.5px;
+      font-weight: 700;
+    }
+
+    .priority-badge {
+      background: var(--primary);
+      color: #fff;
+      font-size: 11px;
+      font-weight: 800;
+      padding: 2px 8px;
+      border-radius: 999px;
+      flex-shrink: 0;
+    }
+
+    .area-meta {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+    }
+
+    .free-badge {
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-weight: 700;
+      font-size: 12px;
+    }
+
+    .free-badge.ok {
+      background: var(--green-soft);
+      color: var(--green);
+    }
+
+    .free-badge.zero {
+      background: #f1f5f9;
+      color: #64748b;
+    }
+
+    .occ-bar {
+      height: 5px;
+      border-radius: 999px;
+      background: #e2e8f0;
+      overflow: hidden;
+    }
+
+    .occ-fill {
+      height: 100%;
+      background: linear-gradient(90deg, #10b981, #34d399);
+      border-radius: 999px;
+      transition: width 0.25s;
+    }
+
+    /* 空位抽屉 */
+    .seat-drawer {
+      margin-top: 12px;
+      padding: 12px;
+      border-radius: 11px;
+      background: #f8fafc;
+      border: 1px solid var(--border);
+      display: none;
+    }
+
+    .seat-drawer.open {
+      display: block;
+    }
+
+    .seat-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      max-height: 145px;
+      overflow-y: auto;
+      margin-top: 8px;
+    }
+
+    .seat-chip {
+      padding: 4px 9px;
+      border-radius: 8px;
+      border: 1px solid #cbd5e1;
+      background: #fff;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .seat-chip:hover {
+      border-color: var(--primary);
+      color: var(--primary);
+      background: var(--primary-soft);
+    }
+
+    /* 倒计时 & 实时遥测面板 */
+    .countdown-box {
+      display: none;
+      background: linear-gradient(135deg, #fffbeb, #fef3c7);
+      border: 1px solid #fcd34d;
+      color: #92400e;
+      border-radius: 13px;
+      padding: 13px 16px;
+      margin-bottom: 12px;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .countdown-box.show {
+      display: flex;
+    }
+
+    .countdown-time {
+      font-size: 24px;
+      font-weight: 800;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .telemetry-box {
+      display: none;
+      background: #f8fafc;
+      border: 1px solid var(--border);
+      border-radius: 13px;
+      padding: 12px 14px;
+      margin-bottom: 12px;
+    }
+
+    .telemetry-box.show {
+      display: block;
+    }
+
+    .tele-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 13px;
+      font-weight: 700;
+      margin-bottom: 8px;
+    }
+
+    .progress-track {
+      height: 8px;
+      border-radius: 999px;
+      background: #e2e8f0;
+      overflow: hidden;
+      margin-bottom: 8px;
+    }
+
+    .progress-fill {
+      height: 100%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, #2563eb, #f59e0b);
+      transition: width 0.3s ease;
+    }
+
+    .tele-stats {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+      font-size: 12px;
+      color: var(--muted);
+      text-align: center;
+    }
+
+    .tele-stats strong {
+      display: block;
+      font-size: 14px;
+      color: var(--text);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .status-tag {
+      padding: 3px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 700;
+    }
+
+    .status-idle {
+      background: #f1f5f9;
+      color: #475569;
+    }
+
+    .status-waiting {
+      background: var(--amber-soft);
+      color: var(--amber);
+    }
+
+    .status-running {
+      background: var(--primary-soft);
+      color: var(--primary);
+    }
+
+    .status-success {
+      background: var(--green-soft);
+      color: var(--green);
+    }
+
+    .status-failed,
+    .status-stopped {
+      background: var(--red-soft);
+      color: var(--red);
+    }
+
+    .log-box {
+      background: #0f172a;
+      color: #e2e8f0;
+      border-radius: 12px;
+      padding: 12px 13px;
+      height: 270px;
+      overflow-y: auto;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 12.5px;
+      line-height: 1.6;
+    }
+
+    .log-line {
+      margin-bottom: 2px;
+      word-break: break-all;
+    }
+
+    .log-time {
+      color: #64748b;
+      margin-right: 6px;
+    }
+
+    .log-success {
+      color: #34d399;
+      font-weight: 700;
+    }
+
+    .log-warn {
+      color: #fbbf24;
+    }
+
+    .log-error {
+      color: #f87171;
+    }
+
+    .resv-item {
+      border: 1px solid var(--border);
+      border-radius: 11px;
+      padding: 11px 13px;
+      margin-bottom: 8px;
+      background: #f8fafc;
+    }
+
+    .resv-item.active {
+      border-color: #a7f3d0;
+      background: var(--green-soft);
+    }
+
+    .resv-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      font-size: 13.5px;
+      font-weight: 700;
+    }
+
+    .resv-sub {
+      font-size: 12px;
+      color: var(--muted);
+      margin-top: 4px;
+    }
+
+    details.card summary {
+      list-style: none;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 15px;
+      font-weight: 700;
+    }
+
+    details.card summary::-webkit-details-marker {
+      display: none;
+    }
+
+    details.card[open] summary {
+      margin-bottom: 14px;
+    }
+
+    .hint {
+      font-size: 12px;
+      color: var(--muted);
+      margin-top: 6px;
+    }
+
+    .checkbox-row {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 13px;
+      cursor: pointer;
+      user-select: none;
+    }
+
+    .toast {
+      position: fixed;
+      bottom: 22px;
+      right: 22px;
+      background: #0f172a;
+      color: #fff;
+      padding: 11px 16px;
+      border-radius: 11px;
+      font-size: 13px;
+      font-weight: 600;
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.22);
+      opacity: 0;
+      transform: translateY(10px);
+      transition: all 0.2s;
+      pointer-events: none;
+      z-index: 99;
+    }
+
+    .toast.show {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  </style>
+</head>
+
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-icon">座</div>
+      <div>
+        <h1>华师图书馆 · 座位预约助手</h1>
+        <p>支持主馆图书馆（本部）与南湖分馆 · 切换校区抗卡顿抢座</p>
+      </div>
+    </div>
+    <div class="top-actions">
+      <span class="clock-pill" id="liveClock">--:--:--</span>
+      <div class="user-switcher">
+        <button type="button" class="user-pill user-pill-btn" id="userBadge" onclick="toggleAccountMenu(event)" title="点击切换已保存账户">连接中... ▾</button>
+        <div class="acct-menu" id="accountMenu"></div>
+      </div>
+      <button class="btn btn-sm" onclick="refreshAll()">刷新</button>
+      <button class="btn btn-sm" onclick="shutdownServer()">退出服务</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- 左栏：操作区 -->
+    <section>
+      <!-- 步骤 1：日期与时间 -->
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title"><span class="step-badge">1</span> 选择日期与时间段</h2>
+          <span class="hint" id="openDatesHint" style="margin:0;"></span>
+        </div>
+
+        <div class="pill-group">
+          <button class="pill" id="pillToday" onclick="setDateMode('today')">今天</button>
+          <button class="pill active" id="pillTomorrow" onclick="setDateMode('tomorrow')">明天（18:00 开放）</button>
+          <input type="date" id="dateInput" style="width:auto; padding:5px 10px;" onchange="onCustomDateChange()" />
+        </div>
+
+        <div class="row" style="margin-bottom: 10px;">
+          <div class="field">
+            <label for="startSelect">开始时间</label>
+            <select id="startSelect" onchange="loadAreas()"></select>
+          </div>
+          <div class="field">
+            <label for="endSelect">结束时间</label>
+            <select id="endSelect" onchange="loadAreas()"></select>
+          </div>
+        </div>
+
+        <div class="row">
+          <span style="font-size:12px;color:var(--muted);">快捷时段：</span>
+          <button class="preset-pill" onclick="applyPreset('tomorrow','08:00','22:00')">明天全天 08:00-22:00</button>
+          <button class="preset-pill" onclick="applyPreset('tomorrow','07:30','12:00')">明天上午 07:30-12:00</button>
+          <button class="preset-pill" onclick="applyPreset('tomorrow','08:00','14:00')">周五 08:00-14:00</button>
+          <button class="preset-pill" onclick="applyPreset('today','now','22:00')">今天现在-22:00</button>
+        </div>
+      </div>
+
+      <!-- 步骤 2：校区与区域选择 -->
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title"><span class="step-badge">2</span> 选择校区与区域（按顺序优先）</h2>
+          <div class="row">
+            <button class="btn btn-sm" onclick="clearSelectedAreas()">清空</button>
+            <button class="btn btn-sm btn-primary" onclick="loadAreas()">刷新空位</button>
+          </div>
+        </div>
+
+        <div class="pill-group" style="margin-bottom: 10px;">
+          <button class="pill active" id="campusNanhu" onclick="switchCampus('nanhu')">南湖分馆</button>
+          <button class="pill" id="campusMain" onclick="switchCampus('main')">主馆图书馆（本部）</button>
+          <button class="pill" id="campusAll" onclick="switchCampus('all')">全部校区</button>
+        </div>
+
+        <div class="queue-bar" id="priorityQueueBar">
+          <span style="color:var(--muted);">已选优先级：</span>
+        </div>
+
+        <!-- 优先与排除座位固定置于区域列表上方，避免选多区域或展开空位时被挤出视野 -->
+        <div class="seat-pref-box">
+          <div class="field">
+            <label for="preferInput">优先 / 备选座位号（逗号隔开，留空自动选）</label>
+            <input type="text" id="preferInput" placeholder="如：N2001, N2002（超 2s 自动换）" />
+          </div>
+          <div class="field">
+            <label for="excludeInput" style="color:var(--red);">排除座位号（逗号隔开，任何情况都不选）</label>
+            <input type="text" id="excludeInput" placeholder="如：N2003, N2004（永不选中）" />
+          </div>
+        </div>
+
+        <div id="seatDrawer" class="seat-drawer" style="margin-top:0; margin-bottom:12px;">
+          <div class="row" style="justify-content:space-between;">
+            <strong id="seatDrawerTitle" style="font-size:13px;">空位列表</strong>
+            <button class="btn btn-sm" onclick="closeSeatDrawer()">关闭</button>
+          </div>
+          <div class="hint"
+            style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+            <span>点击任意座位号即可加入上方对应列表：</span>
+            <span style="display:inline-flex;gap:10px;align-items:center;">
+              <label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;margin:0;font-weight:500;">
+                <input type="radio" name="seatPickTarget" value="prefer" checked /> 加入优先座位
+              </label>
+              <label
+                style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;margin:0;font-weight:500;color:var(--red);">
+                <input type="radio" name="seatPickTarget" value="exclude" /> 加入排除座位
+              </label>
+            </span>
+          </div>
+          <div id="seatChips" class="seat-chips"></div>
+        </div>
+
+        <div id="areasContainer" class="areas-scroll">
+          <div class="hint">正在加载图书馆区域...</div>
+        </div>
+      </div>
+
+      <!-- 多账户管理与默认偏好设置（折叠） -->
+      <details class="card" id="accountDetails">
+        <summary>
+          <span>多账户管理与默认偏好设置</span>
+          <span style="font-size:12px;color:var(--muted);font-weight:500;">点击展开 / 收起</span>
+        </summary>
+        <div id="accountsManageList" class="acct-manage-list"></div>
+        <div class="row" style="margin-bottom: 10px;">
+          <div class="field" style="max-width:120px;">
+            <label for="newAccLabel">备注/姓名</label>
+            <input type="text" id="newAccLabel" placeholder="如：张三" />
+          </div>
+          <div class="field">
+            <label for="newAccUser">学号 / 账号</label>
+            <input type="text" id="newAccUser" placeholder="学号" />
+          </div>
+          <div class="field">
+            <label for="newAccPass">统一身份认证密码</label>
+            <input type="password" id="newAccPass" placeholder="密码" />
+          </div>
+        </div>
+        <div class="row" style="justify-content:space-between; margin-bottom: 10px;">
+          <button class="btn btn-sm" onclick="addOrUpdateAccount()">+ 添加 / 更新账户</button>
+          <button class="btn btn-sm btn-primary" onclick="saveConfig()">保存全部配置</button>
+        </div>
+        <div class="hint" style="margin:0;">会同步保存所有账户、默认校区、所选区域、优先座位号和排除座位号到 config.json</div>
+      </details>
+    </section>
+
+    <!-- 右栏：启动抢座、实时日志、预约记录 -->
+    <aside>
+      <!-- 步骤 3：启动抢座 / 预约 -->
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title"><span class="step-badge">3</span> 启动抢座 / 预约</h2>
+          <label class="checkbox-row">
+            <input type="checkbox" id="dryRunCheck" />
+            <span>演练测试（不真提交）</span>
+          </label>
+        </div>
+
+        <div class="acct-picker">
+          <div class="acct-picker-head">
+            <span>参战账户（可多选同时抢）</span>
+            <span class="row" style="gap:6px;">
+              <button class="btn btn-sm" onclick="selectAllAccounts(true)">全选</button>
+              <button class="btn btn-sm" onclick="selectAllAccounts(false)">全不选</button>
+              <button class="btn btn-sm" onclick="openAccountManager()">+ 管理账户</button>
+            </span>
+          </div>
+          <div id="accountCheckList" class="acct-check-list">
+            <span class="hint" style="margin:0;">正在加载账户...</span>
+          </div>
+        </div>
+
+        <div class="mode-tabs">
+          <button class="mode-tab active" id="tabSnipe" onclick="switchMode('snipe')">定时 18:00 抢座（强化）</button>
+          <button class="mode-tab" id="tabBook" onclick="switchMode('book')">立即预约 / 捡漏</button>
+        </div>
+
+        <div id="snipeStrategyBox">
+          <div class="row" style="margin-bottom: 12px;">
+            <span style="font-size:12px;color:var(--muted);">抗卡顿预设：</span>
+            <button class="preset-pill active" id="spStd" onclick="applySnipePreset('std')">默认极速（2s换座）</button>
+            <button class="preset-pill" id="spFast" onclick="applySnipePreset('fast')">标准抗卡顿（3s换座）</button>
+          </div>
+
+          <div class="row" style="margin-bottom: 14px;">
+            <div class="field">
+              <label for="snipeTimeInput">准点开抢时刻</label>
+              <input type="text" id="snipeTimeInput" value="18:00:00" />
+            </div>
+            <div class="field">
+              <label for="seatTimeoutInput">单座坚持（秒）</label>
+              <input type="number" id="seatTimeoutInput" value="2" min="0.5" max="10" step="0.5" />
+            </div>
+            <div class="field">
+              <label for="totalDurationInput">总时长（秒）</label>
+              <input type="number" id="totalDurationInput" value="120" min="5" max="900" step="5" />
+            </div>
+            <div class="field">
+              <label for="intervalInput">刷新间隔（秒）</label>
+              <input type="number" id="intervalInput" value="0.05" min="0.02" max="5" step="0.01" />
+            </div>
+            <div class="field">
+              <label for="reqTimeoutInput">单次超时（秒）</label>
+              <input type="number" id="reqTimeoutInput" value="2" min="0.5" max="10" step="0.5" />
+            </div>
+          </div>
+
+          <div class="row">
+            <button class="btn btn-amber btn-lg" id="btnSnipe" onclick="startTask(true)" style="flex:1;">启动定时 18:00
+              抢座</button>
+            <button class="btn btn-danger btn-lg" id="btnStop" onclick="stopTask()" disabled>停止任务</button>
+          </div>
+          <div class="hint">
+            开抢前 30 秒自动登录预热；遇服务器卡顿会高频重试，单座超过设定时长未成功自动换备选座。
+          </div>
+        </div>
+
+        <div id="bookStrategyBox" style="display:none;">
+          <div class="row" style="margin-bottom: 14px;">
+            <div class="field">
+              <label for="bookSeatTimeout">单座重试上限（秒）</label>
+              <input type="number" id="bookSeatTimeout" value="2" min="0.5" max="10" step="0.5" />
+            </div>
+            <div class="field">
+              <label for="bookDuration">持续捡漏时长（秒）</label>
+              <input type="number" id="bookDuration" value="" min="0" max="3600" step="5" placeholder="0默认是一直扫描" />
+            </div>
+          </div>
+          <div class="row">
+            <button class="btn btn-primary btn-lg" id="btnBook" onclick="startTask(false)"
+              style="flex:1;">立即预约座位</button>
+            <button class="btn btn-danger btn-lg" id="btnStop2" onclick="stopTask()" disabled>停止任务</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 实时状态与抢座日志 -->
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">实时状态与抢座日志</h2>
+          <span class="status-tag status-idle" id="taskStatusTag">空闲</span>
+        </div>
+
+        <!-- 倒计时 -->
+        <div class="countdown-box" id="countdownBox">
+          <div>
+            <div style="font-size:12px;font-weight:800;">距离准点开抢还剩</div>
+            <div style="font-size:12px;opacity:0.9;" id="countdownSummary"></div>
+          </div>
+          <div class="countdown-time" id="countdownTime">00:00:00</div>
+        </div>
+
+        <!-- 抢座实时遥测 -->
+        <div class="telemetry-box" id="telemetryBox">
+          <div class="tele-top">
+            <span id="teleTarget">当前锁定：扫描中...</span>
+            <span id="teleSeatTimer" style="color:var(--primary);font-variant-numeric:tabular-nums;">0.0s / 20s</span>
+          </div>
+          <div class="progress-track">
+            <div class="progress-fill" id="teleProgress" style="width:0%;"></div>
+          </div>
+          <div class="tele-stats">
+            <div><strong id="teleTotalTime">0s / 120s</strong>总抢座用时</div>
+            <div><strong id="teleAttempts">0 / 0</strong>扫描轮次 / 提交次数</div>
+            <div><strong id="teleSwitches">0</strong>已换备选座</div>
+          </div>
+        </div>
+
+        <div class="log-box" id="logBox">
+          <div class="log-line"><span class="log-time">--:--:--</span>准备就绪，请在左侧选择日期、时段与南湖区域，然后在上方启动抢座。</div>
+        </div>
+      </div>
+
+      <!-- 我的预约 -->
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">我的预约记录</h2>
+          <button class="btn btn-sm" onclick="loadStatus()">刷新</button>
+        </div>
+        <div id="statusContainer">
+          <div class="hint">正在获取预约记录...</div>
+        </div>
+      </div>
+    </aside>
+  </main>
+
+  <div class="toast" id="toast"></div>
+
+  <script>
+    let allAreas = [];
+    let selectedAliases = [];
+    let savedAccounts = [];
+    let activeUsername = '';
+    let currentCampus = 'nanhu';
+    let currentTargetTs = null;
+    let lastStatus = 'idle';
+
+    function fmtDate(d) {
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    }
+    function todayStr() { return fmtDate(new Date()); }
+    function tomorrowStr() { const d = new Date(); d.setDate(d.getDate() + 1); return fmtDate(d); }
+
+    function showToast(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.classList.add('show');
+      clearTimeout(el._t);
+      el._t = setTimeout(() => el.classList.remove('show'), 2800);
+    }
+
+    function playSuccessChime() {
+      try {
+        const ctx = new (window.AudioContext || window.webkitAudioContext)();
+        [523.25, 659.25, 783.99].forEach((freq, idx) => {
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = 'sine';
+          osc.frequency.value = freq;
+          gain.gain.setValueAtTime(0.08, ctx.currentTime + idx * 0.12);
+          gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + idx * 0.12 + 0.28);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start(ctx.currentTime + idx * 0.12);
+          osc.stop(ctx.currentTime + idx * 0.12 + 0.3);
+        });
+      } catch (_) { }
+    }
+
+    function switchMode(mode) {
+      const isSnipe = mode === 'snipe';
+      document.getElementById('tabSnipe').classList.toggle('active', isSnipe);
+      document.getElementById('tabBook').classList.toggle('active', !isSnipe);
+      document.getElementById('snipeStrategyBox').style.display = isSnipe ? 'block' : 'none';
+      document.getElementById('bookStrategyBox').style.display = isSnipe ? 'none' : 'block';
+    }
+
+    function applySnipePreset(name) {
+      ['spStd', 'spFast'].forEach(id => document.getElementById(id).classList.remove('active'));
+      if (name === 'std') {
+        document.getElementById('spStd').classList.add('active');
+        document.getElementById('seatTimeoutInput').value = 2;
+        document.getElementById('totalDurationInput').value = 120;
+        document.getElementById('intervalInput').value = 0.05;
+        document.getElementById('reqTimeoutInput').value = 2;
+      } else {
+        document.getElementById('spFast').classList.add('active');
+        document.getElementById('seatTimeoutInput').value = 3;
+        document.getElementById('totalDurationInput').value = 120;
+        document.getElementById('intervalInput').value = 0.1;
+        document.getElementById('reqTimeoutInput').value = 2.5;
+      }
+    }
+
+    function populateTimeSelects(includeNow) {
+      const startSel = document.getElementById('startSelect');
+      const endSel = document.getElementById('endSelect');
+      const prevStart = startSel.value;
+      const prevEnd = endSel.value || '22:00';
+
+      startSel.innerHTML = '';
+      if (includeNow) {
+        const opt = document.createElement('option');
+        opt.value = 'now'; opt.textContent = '现在 (now)';
+        startSel.appendChild(opt);
+      }
+      for (let m = 450; m <= 1290; m += 30) {
+        const label = `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+        const opt = document.createElement('option');
+        opt.value = label; opt.textContent = label;
+        startSel.appendChild(opt);
+      }
+      endSel.innerHTML = '';
+      for (let m = 480; m <= 1320; m += 30) {
+        const label = `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+        const opt = document.createElement('option');
+        opt.value = label; opt.textContent = label;
+        endSel.appendChild(opt);
+      }
+
+      startSel.value = (prevStart && [...startSel.options].some(o => o.value === prevStart))
+        ? prevStart : (includeNow ? 'now' : '08:00');
+      endSel.value = [...endSel.options].some(o => o.value === prevEnd) ? prevEnd : '22:00';
+    }
+
+    function setDateMode(mode) {
+      const dateInput = document.getElementById('dateInput');
+      const isToday = mode === 'today';
+      dateInput.value = isToday ? todayStr() : tomorrowStr();
+      document.getElementById('pillToday').classList.toggle('active', isToday);
+      document.getElementById('pillTomorrow').classList.toggle('active', !isToday);
+      populateTimeSelects(isToday);
+      document.getElementById('startSelect').value = isToday ? 'now' : '08:00';
+      loadAreas();
+    }
+
+    function onCustomDateChange() {
+      const val = document.getElementById('dateInput').value;
+      const isToday = val === todayStr();
+      document.getElementById('pillToday').classList.toggle('active', isToday);
+      document.getElementById('pillTomorrow').classList.toggle('active', val === tomorrowStr());
+      populateTimeSelects(isToday);
+      loadAreas();
+    }
+
+    function applyPreset(dateMode, start, end) {
+      const isToday = dateMode === 'today';
+      document.getElementById('dateInput').value = isToday ? todayStr() : tomorrowStr();
+      document.getElementById('pillToday').classList.toggle('active', isToday);
+      document.getElementById('pillTomorrow').classList.toggle('active', !isToday);
+      populateTimeSelects(isToday);
+      document.getElementById('startSelect').value = start;
+      document.getElementById('endSelect').value = end;
+      loadAreas();
+    }
+
+    function toggleArea(alias) {
+      const idx = selectedAliases.indexOf(alias);
+      if (idx >= 0) selectedAliases.splice(idx, 1);
+      else selectedAliases.push(alias);
+      renderAreas();
+    }
+
+    function clearSelectedAreas() {
+      selectedAliases = [];
+      renderAreas();
+    }
+
+    function switchCampus(campus) {
+      currentCampus = campus;
+      document.getElementById('campusNanhu').classList.toggle('active', campus === 'nanhu');
+      document.getElementById('campusMain').classList.toggle('active', campus === 'main');
+      document.getElementById('campusAll').classList.toggle('active', campus === 'all');
+      renderAreas();
+    }
+
+    function renderPriorityQueue() {
+      const bar = document.getElementById('priorityQueueBar');
+      if (!selectedAliases.length) {
+        bar.innerHTML = '<span style="color:var(--muted);">已选优先级：暂未选择（请点击下方区域卡片）</span>';
+        return;
+      }
+      const byAlias = Object.fromEntries(allAreas.map(a => [a.alias, a]));
+      const chips = selectedAliases.map((alias, idx) => {
+        const area = byAlias[alias];
+        let label = alias;
+        if (area) {
+          const prefix = area.campus === 'main' ? '主馆·' : '南湖·';
+          label = prefix + area.name.replace('南湖分馆', '').replace('南湖', '');
+        }
+        return `<span class="queue-chip">${idx + 1}. ${label} <button onclick="toggleArea('${alias}')" title="移除">×</button></span>`;
+      }).join('<span style="color:#94a3b8;">→</span>');
+      bar.innerHTML = `<span style="color:var(--muted);">已选优先级：</span>${chips}`;
+    }
+
+    function renderAreas() {
+      renderPriorityQueue();
+      const box = document.getElementById('areasContainer');
+      const visibleAreas = currentCampus === 'all'
+        ? allAreas
+        : allAreas.filter(a => (a.campus || 'nanhu') === currentCampus);
+      if (!visibleAreas.length) {
+        box.innerHTML = '<div class="hint">暂无区域数据</div>';
+        return;
+      }
+      const floors = [];
+      for (const a of visibleAreas) {
+        if (!floors.includes(a.floor)) floors.push(a.floor);
+      }
+      let html = '';
+      for (const fl of floors) {
+        const list = visibleAreas.filter(a => a.floor === fl);
+        if (!list.length) continue;
+        html += `<div class="floor-label">${fl}</div><div class="area-grid">`;
+        for (const a of list) {
+          const prio = selectedAliases.indexOf(a.alias);
+          const isSel = prio >= 0;
+          const freeVal = a.seat_free !== undefined ? a.seat_free : '-';
+          const freeNum = typeof freeVal === 'number' ? freeVal : 0;
+          const pct = a.seat_total ? Math.min(100, Math.round((freeNum / a.seat_total) * 100)) : 0;
+          const freeCls = freeNum > 0 ? 'ok' : 'zero';
+          html += `
+            <div class="area-card ${isSel ? 'selected' : ''}" onclick="toggleArea('${a.alias}')">
+              <div class="area-top">
+                <span class="area-name">${a.name}</span>
+                ${isSel ? `<span class="priority-badge">优先 #${prio + 1}</span>` : ''}
+              </div>
+              <div class="occ-bar"><div class="occ-fill" style="width:${pct}%;"></div></div>
+              <div class="area-meta">
+                <span class="free-badge ${freeCls}">空闲 ${freeVal} / ${a.seat_total}</span>
+                <button class="btn btn-sm" onclick="event.stopPropagation(); openSeatDrawer('${a.room_id}', '${a.name}')">看空位号</button>
+              </div>
+            </div>
+          `;
+        }
+        html += '</div>';
+      }
+      box.innerHTML = html;
+    }
+
+    async function openSeatDrawer(roomId, areaName) {
+      const drawer = document.getElementById('seatDrawer');
+      const title = document.getElementById('seatDrawerTitle');
+      const chips = document.getElementById('seatChips');
+      title.textContent = `${areaName} · 查询中...`;
+      chips.innerHTML = '';
+      drawer.classList.add('open');
+
+      const date = document.getElementById('dateInput').value;
+      const start = document.getElementById('startSelect').value;
+      const end = document.getElementById('endSelect').value;
+      try {
+        const res = await fetch(`/api/seats?room_id=${encodeURIComponent(roomId)}&date=${encodeURIComponent(date)}&start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`);
+        const data = await res.json();
+        if (!data.ok) throw new Error(data.error);
+        title.textContent = `${areaName} · 当前空闲 (${data.count} 个)`;
+        if (!data.seats.length) {
+          chips.innerHTML = '<span class="hint">该时间段暂无空闲座位</span>';
+          return;
+        }
+        chips.innerHTML = data.seats.map(s =>
+          `<button class="seat-chip" onclick="onSeatChipClick('${s.label}')">${s.label}</button>`
+        ).join('');
+      } catch (e) {
+        title.textContent = `${areaName} · 查询失败`;
+        chips.innerHTML = `<span class="hint" style="color:var(--red);">${e.message}</span>`;
+      }
+    }
+
+    function closeSeatDrawer() { document.getElementById('seatDrawer').classList.remove('open'); }
+
+    function onSeatChipClick(label) {
+      const target = document.querySelector('input[name="seatPickTarget"]:checked')?.value || 'prefer';
+      if (target === 'exclude') {
+        const input = document.getElementById('excludeInput');
+        const list = input.value.split(/[,，\s]+/).map(s => s.trim()).filter(Boolean);
+        if (!list.includes(label)) list.push(label);
+        input.value = list.join(', ');
+        showToast(`已加入排除座位（永不选）：${label}`);
+        return;
+      }
+      addPreferredSeat(label);
+    }
+
+    function addPreferredSeat(label) {
+      const input = document.getElementById('preferInput');
+      const list = input.value.split(/[,，\s]+/).map(s => s.trim()).filter(Boolean);
+      if (!list.includes(label)) list.push(label);
+      input.value = list.join(', ');
+      showToast(`已加入优先/备选座位：${label}`);
+    }
+
+    function renderAccountLists() {
+      const checkBox = document.getElementById('accountCheckList');
+      const manageBox = document.getElementById('accountsManageList');
+      if (!savedAccounts.length) {
+        checkBox.innerHTML = '<span class="hint" style="margin:0;">暂无已保存账户，请点击右上角「+ 管理账户」添加</span>';
+        manageBox.innerHTML = '<div class="hint" style="margin:0;">暂无已保存账户，请在下方填写学号和密码添加</div>';
+        return;
+      }
+      checkBox.innerHTML = savedAccounts.map((a, idx) => `
+        <label class="acct-pill ${a.enabled ? 'checked' : ''}">
+          <input type="checkbox" ${a.enabled ? 'checked' : ''} onchange="toggleAccountEnabled(${idx}, this.checked)" />
+          <span>${a.label && a.label !== a.username ? `${a.label} (${a.username})` : a.username}</span>
+        </label>
+      `).join('');
+      manageBox.innerHTML = savedAccounts.map((a, idx) => `
+        <div class="acct-manage-row">
+          <span><strong>${a.label || a.username}</strong> <span style="color:var(--muted);">(${a.username})</span></span>
+          <button class="btn btn-sm btn-danger" onclick="removeAccount(${idx})">删除</button>
+        </div>
+      `).join('');
+      renderAccountMenu();
+    }
+
+    function renderAccountMenu() {
+      const menu = document.getElementById('accountMenu');
+      if (!menu) return;
+      let html = '<div class="acct-menu-title">点击切换当前查看/主账户</div>';
+      if (!savedAccounts.length) {
+        html += '<div class="hint" style="padding:4px 8px 6px;margin:0;">暂无已保存账户</div>';
+      } else {
+        html += savedAccounts.map(a => {
+          const isAct = activeUsername && a.username === activeUsername;
+          const display = a.label && a.label !== a.username ? `${a.label} (${a.username})` : a.username;
+          return `
+            <button type="button" class="acct-menu-item ${isAct ? 'active' : ''}" onclick="switchActiveAccount('${a.username}')">
+              <span>${display}</span>
+              <span>${isAct ? '✓' : ''}</span>
+            </button>
+          `;
+        }).join('');
+      }
+      html += `
+        <div class="acct-menu-divider"></div>
+        <button type="button" class="acct-menu-item" onclick="closeAccountMenu(); openAccountManager();" style="color:var(--primary);font-weight:600;">
+          <span>+ 添加 / 管理账户</span>
+        </button>
+      `;
+      menu.innerHTML = html;
+    }
+
+    function toggleAccountMenu(e) {
+      if (e) e.stopPropagation();
+      renderAccountMenu();
+      document.getElementById('accountMenu').classList.toggle('open');
+    }
+
+    function closeAccountMenu() {
+      const menu = document.getElementById('accountMenu');
+      if (menu) menu.classList.remove('open');
+    }
+
+    document.addEventListener('click', (e) => {
+      const wrap = document.querySelector('.user-switcher');
+      if (wrap && !wrap.contains(e.target)) closeAccountMenu();
+    });
+
+    async function switchActiveAccount(username) {
+      closeAccountMenu();
+      const badge = document.getElementById('userBadge');
+      const prevText = badge.textContent;
+      badge.textContent = '切换中...';
+      try {
+        const res = await fetch('/api/account/switch', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ username }),
+        });
+        const data = await res.json();
+        if (!data.ok) throw new Error(data.error || '切换失败');
+        activeUsername = data.active_username || username;
+        const u = data.user || {};
+        badge.textContent = `${u.fullName || u.label || ''} (${u.username || username}) ▾`;
+        renderAccountMenu();
+        showToast(`已切换当前账户：${u.fullName || u.label || username}`);
+        await refreshAll();
+      } catch (e) {
+        badge.textContent = prevText;
+        showToast('切换账户失败: ' + e.message);
+      }
+    }
+
+    function toggleAccountEnabled(idx, checked) {
+      if (!savedAccounts[idx]) return;
+      savedAccounts[idx].enabled = !!checked;
+      renderAccountLists();
+      saveConfig(true);
+    }
+
+    function selectAllAccounts(flag) {
+      savedAccounts.forEach(a => { a.enabled = !!flag; });
+      renderAccountLists();
+      saveConfig(true);
+    }
+
+    function openAccountManager() {
+      const details = document.getElementById('accountDetails');
+      details.open = true;
+      details.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      document.getElementById('newAccLabel').focus();
+    }
+
+    function collectPendingAccountFromInputs(requireBoth = false) {
+      const labelEl = document.getElementById('newAccLabel');
+      const userEl = document.getElementById('newAccUser');
+      const passEl = document.getElementById('newAccPass');
+      const label = labelEl.value.trim();
+      const username = userEl.value.trim();
+      const password = passEl.value;
+      if (!username && !password) {
+        if (requireBoth) {
+          showToast('请填写学号和密码');
+          return false;
+        }
+        return true;
+      }
+      if (!username || !password) {
+        showToast('请同时填写学号和密码');
+        return false;
+      }
+      const existing = savedAccounts.find(a => a.username === username);
+      if (existing) {
+        existing.password = password;
+        existing.label = label || existing.label || username;
+        existing.enabled = true;
+      } else {
+        savedAccounts.push({
+          username,
+          password,
+          label: label || username,
+          enabled: true,
+        });
+      }
+      labelEl.value = '';
+      userEl.value = '';
+      passEl.value = '';
+      renderAccountLists();
+      return true;
+    }
+
+    async function addOrUpdateAccount() {
+      if (!collectPendingAccountFromInputs(true)) return;
+      await saveConfig(false);
+    }
+
+    async function removeAccount(idx) {
+      savedAccounts.splice(idx, 1);
+      renderAccountLists();
+      await saveConfig(false);
+    }
+
+    async function loadConfig() {
+      const res = await fetch('/api/config');
+      const data = await res.json();
+      if (!data.ok) return;
+      allAreas = data.areas || [];
+      const cfg = data.config || {};
+      savedAccounts = (cfg.accounts || []).map(a => ({
+        username: a.username || '',
+        password: a.password || '',
+        label: a.label || a.username || '',
+        enabled: a.enabled !== false,
+      }));
+      activeUsername = data.active_username || cfg.username || (savedAccounts[0] ? savedAccounts[0].username : '');
+      renderAccountLists();
+      document.getElementById('preferInput').value = (cfg.preferred_seats || []).join(', ');
+      document.getElementById('excludeInput').value = (cfg.excluded_seats || []).join(', ');
+      selectedAliases = (cfg.default_areas || ['2f-open', '2f-booth']).slice();
+      switchCampus(cfg.campus || 'nanhu');
+    }
+
+    async function saveConfig(silent = false) {
+      if (!silent) {
+        if (!collectPendingAccountFromInputs(false)) return;
+      }
+      const payload = {
+        accounts: savedAccounts,
+        campus: currentCampus,
+        default_areas: selectedAliases.length ? selectedAliases : ['2f-open', '2f-booth'],
+        preferred_seats: document.getElementById('preferInput').value.split(/[,，\s]+/).map(s => s.trim()).filter(Boolean),
+        excluded_seats: document.getElementById('excludeInput').value.split(/[,，\s]+/).map(s => s.trim()).filter(Boolean),
+      };
+      try {
+        const res = await fetch('/api/config', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+        });
+        const data = await res.json();
+        if (data.ok) {
+          if (data.config && Array.isArray(data.config.accounts)) {
+            savedAccounts = data.config.accounts.map(a => ({
+              username: a.username || '',
+              password: a.password || '',
+              label: a.label || a.username || '',
+              enabled: a.enabled !== false,
+            }));
+            renderAccountLists();
+          }
+          if (!silent) {
+            showToast(`配置已保存（共 ${savedAccounts.length} 个账户）`);
+            refreshAll();
+          }
+        } else {
+          showToast('保存失败: ' + (data.error || '未知错误'));
+        }
+      } catch (e) {
+        showToast('保存请求失败: ' + e.message);
+      }
+    }
+
+    async function loadAreas() {
+      const date = document.getElementById('dateInput').value || tomorrowStr();
+      const start = document.getElementById('startSelect').value || '08:00';
+      const end = document.getElementById('endSelect').value || '22:00';
+      try {
+        const res = await fetch(`/api/areas?date=${encodeURIComponent(date)}&start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`);
+        const data = await res.json();
+        if (!data.ok) throw new Error(data.error);
+        allAreas = data.areas || [];
+        if (data.user && data.user.username) {
+          activeUsername = data.user.username;
+          document.getElementById('userBadge').textContent = `${data.user.fullName || ''} (${data.user.username}) ▾`;
+          renderAccountMenu();
+        }
+        if (data.bookable_dates && data.bookable_dates.length) {
+          document.getElementById('openDatesHint').textContent = `开放日期：${data.bookable_dates.join(' / ')}`;
+        }
+        renderAreas();
+      } catch (e) {
+        document.getElementById('userBadge').textContent = '未连接（点击切换） ▾';
+        renderAccountMenu();
+        showToast('刷新空位失败: ' + e.message);
+      }
+    }
+
+    const RESV_STATUS_MAP = {
+      RESERVE: '已预约',
+      MAKE: '已预约',
+      CHECK_IN: '使用中',
+      CHECKIN: '使用中',
+      SIGN_IN: '使用中',
+      SIGNIN: '使用中',
+      IN_USE: '使用中',
+      USING: '使用中',
+      USE: '使用中',
+      LEAVE: '暂离',
+      TEMP_LEAVE: '暂离',
+      CANCEL: '已取消',
+      CANCELED: '已取消',
+      CANCELLED: '已取消',
+      FINISH: '已结束',
+      FINISHED: '已结束',
+      COMPLETE: '已结束',
+      COMPLETED: '已结束',
+      CHECK_OUT: '已结束',
+      CHECKOUT: '已结束',
+      END: '已结束',
+      OVER: '已结束',
+      TIMEOUT: '已超时',
+      EXPIRED: '已超时',
+      OVERDUE: '已超时',
+      NO_SIGN: '未签到/已违约',
+      VIOLATION: '已违约',
+      DEFAULT: '已违约',
+      BREACH: '已违约',
+    };
+
+    function formatResvStatus(status) {
+      const raw = String(status || '').trim();
+      if (!raw) return '未知';
+      return RESV_STATUS_MAP[raw.toUpperCase()] || raw;
+    }
+
+    async function loadStatus() {
+      const box = document.getElementById('statusContainer');
+      try {
+        const res = await fetch('/api/status');
+        const data = await res.json();
+        if (!data.ok) throw new Error(data.error);
+        let html = '';
+        if (data.current) {
+          const c = data.current;
+          html += `
+            <div class="resv-item active">
+              <div class="resv-head">
+                <span>当前生效 · ${c.roomName || c.location} ${c.seatLabel || ''}</span>
+                <button class="btn btn-sm btn-danger" onclick="cancelResv('${c.id}')">取消预约</button>
+              </div>
+              <div class="resv-sub">${c.makeDateStr} ${c.makeBeginStr}-${c.makeEndStr} · 状态: ${formatResvStatus(c.status)}</div>
+            </div>
+          `;
+        } else {
+          html += '<div class="hint" style="margin-bottom:8px;">当前暂无生效中的预约</div>';
+        }
+        for (const item of (data.history || []).slice(0, 4)) {
+          if (data.current && item.id === data.current.id) continue;
+          html += `
+            <div class="resv-item">
+              <div class="resv-head">
+                <span>${item.roomName || item.location || ''} ${item.seatLabel || ''}</span>
+                <span style="font-size:12px;color:var(--muted);">${formatResvStatus(item.status)}</span>
+              </div>
+              <div class="resv-sub">${item.makeDateStr} ${item.makeBeginStr}-${item.makeEndStr}</div>
+            </div>
+          `;
+        }
+        box.innerHTML = html;
+      } catch (e) {
+        box.innerHTML = `<div class="hint" style="color:var(--red);">获取预约记录失败: ${e.message}</div>`;
+      }
+    }
+
+    async function cancelResv(id) {
+      if (!confirm('确定要取消这条预约吗？')) return;
+      const res = await fetch('/api/cancel', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id }),
+      });
+      const data = await res.json();
+      if (data.ok) { showToast('预约已取消'); loadStatus(); loadAreas(); }
+      else showToast('取消失败: ' + data.error);
+    }
+
+    async function startTask(isSnipe) {
+      if (!selectedAliases.length) {
+        showToast('请至少选择一个图书馆区域');
+        return;
+      }
+      const pickedAccounts = savedAccounts.filter(a => a.enabled).map(a => a.username);
+      if (!pickedAccounts.length) {
+        showToast('请至少勾选 1 个参战账户');
+        return;
+      }
+      const rawDur = (isSnipe
+        ? document.getElementById('totalDurationInput').value
+        : document.getElementById('bookDuration').value).trim();
+      const parsedDur = rawDur === '' ? (isSnipe ? 120 : 0) : parseFloat(rawDur);
+      const payload = {
+        accounts: pickedAccounts,
+        date: document.getElementById('dateInput').value,
+        start: document.getElementById('startSelect').value,
+        end: document.getElementById('endSelect').value,
+        areas: selectedAliases,
+        prefer: document.getElementById('preferInput').value.split(/[,，\s]+/).map(s => s.trim()).filter(Boolean),
+        exclude: document.getElementById('excludeInput').value.split(/[,，\s]+/).map(s => s.trim()).filter(Boolean),
+        at: document.getElementById('snipeTimeInput').value.trim() || '18:00:00',
+        seat_timeout: parseFloat(isSnipe ? document.getElementById('seatTimeoutInput').value : document.getElementById('bookSeatTimeout').value) || 2,
+        total_duration: Number.isNaN(parsedDur) ? (isSnipe ? 120 : 0) : parsedDur,
+        interval: parseFloat(document.getElementById('intervalInput').value) || 0.05,
+        req_timeout: parseFloat(document.getElementById('reqTimeoutInput').value) || 2,
+        dry_run: document.getElementById('dryRunCheck').checked,
+      };
+      const res = await fetch(isSnipe ? '/api/task/snipe' : '/api/task/book', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (!data.ok) { showToast('启动失败: ' + data.error); return; }
+      renderTaskState(data.state);
+      showToast(isSnipe ? '定时 18:00 抗卡顿抢座已启动' : '立即预约任务已启动');
+    }
+
+    async function stopTask() {
+      const res = await fetch('/api/task/stop', { method: 'POST', body: '{}' });
+      const data = await res.json();
+      if (data.ok) { renderTaskState(data.state); showToast('已停止当前任务'); }
+    }
+
+    function renderTaskState(st) {
+      if (lastStatus !== 'success' && st.status === 'success') {
+        playSuccessChime();
+        showToast('抢座成功！请查看右侧预约记录');
+        loadStatus();
+      }
+      lastStatus = st.status;
+
+      const tag = document.getElementById('taskStatusTag');
+      const map = {
+        idle: ['空闲', 'status-idle'],
+        waiting: ['定时等待中', 'status-waiting'],
+        running: ['高频抢座中', 'status-running'],
+        success: ['预约成功', 'status-success'],
+        failed: ['未成功', 'status-failed'],
+        stopped: ['已停止', 'status-stopped'],
+      };
+      const [label, cls] = map[st.status] || ['空闲', 'status-idle'];
+      tag.textContent = label;
+      tag.className = `status-tag ${cls}`;
+
+      const busy = st.status === 'waiting' || st.status === 'running';
+      ['btnBook', 'btnSnipe'].forEach(id => { const el = document.getElementById(id); if (el) el.disabled = busy; });
+      ['btnStop', 'btnStop2'].forEach(id => { const el = document.getElementById(id); if (el) el.disabled = !busy; });
+
+      currentTargetTs = st.status === 'waiting' ? st.target_ts : null;
+      document.getElementById('countdownSummary').textContent = st.summary || '';
+      updateCountdown();
+
+      // 实时遥测面板
+      const tele = st.telemetry || {};
+      const teleBox = document.getElementById('telemetryBox');
+      if (st.status === 'running' || ((tele.attempt_count > 0 || tele.scan_count > 0) && st.status !== 'idle')) {
+        teleBox.classList.add('show');
+        const targetText = tele.current_seat
+          ? `当前锁定：${(tele.current_area || '').replace('南湖分馆', '')} · ${tele.current_seat}`
+          : `正在扫描空位（第 ${tele.scan_count || 0} 轮）...`;
+        document.getElementById('teleTarget').textContent = targetText;
+        document.getElementById('teleSeatTimer').textContent =
+          `${Number(tele.seat_elapsed || 0).toFixed(1)}s / ${Number(tele.seat_timeout || 2).toFixed(1)}s`;
+        const pct = tele.seat_timeout ? Math.min(100, (tele.seat_elapsed / tele.seat_timeout) * 100) : 0;
+        document.getElementById('teleProgress').style.width = `${pct}%`;
+        document.getElementById('teleTotalTime').textContent =
+          (tele.total_duration && tele.total_duration > 0)
+            ? `${Math.round(tele.total_elapsed || 0)}s / ${Math.round(tele.total_duration)}s`
+            : `${Math.round(tele.total_elapsed || 0)}s / 持续扫描`;
+        document.getElementById('teleAttempts').textContent = `${tele.scan_count || 0} / ${tele.attempt_count || 0}`;
+        document.getElementById('teleSwitches').textContent = tele.switched_count || 0;
+      } else {
+        teleBox.classList.remove('show');
+      }
+
+      const logBox = document.getElementById('logBox');
+      if (st.logs && st.logs.length) {
+        const atBottom = logBox.scrollTop + logBox.clientHeight >= logBox.scrollHeight - 28;
+        logBox.innerHTML = st.logs.map(item =>
+          `<div class="log-line log-${item.level}"><span class="log-time">[${item.time}]</span>${escapeHtml(item.msg)}</div>`
+        ).join('');
+        if (atBottom) logBox.scrollTop = logBox.scrollHeight;
+      }
+    }
+
+    function escapeHtml(s) {
+      return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    }
+
+    function updateCountdown() {
+      const now = new Date();
+      document.getElementById('liveClock').textContent =
+        `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`;
+
+      const box = document.getElementById('countdownBox');
+      if (!currentTargetTs) { box.classList.remove('show'); return; }
+      const diff = Math.max(0, Math.floor(currentTargetTs - Date.now() / 1000));
+      const h = String(Math.floor(diff / 3600)).padStart(2, '0');
+      const m = String(Math.floor((diff % 3600) / 60)).padStart(2, '0');
+      const s = String(diff % 60).padStart(2, '0');
+      document.getElementById('countdownTime').textContent = `${h}:${m}:${s}`;
+      box.classList.add('show');
+    }
+
+    async function pollTaskState() {
+      try {
+        const res = await fetch('/api/task/state');
+        const data = await res.json();
+        if (data.ok) renderTaskState(data.state);
+      } catch (_) { }
+    }
+
+    async function shutdownServer() {
+      if (!confirm('确定要关闭本地预约助手服务吗？')) return;
+      try { await fetch('/api/shutdown', { method: 'POST', body: '{}' }); } catch (_) { }
+      document.body.innerHTML = '<div style="text-align:center;margin-top:120px;font-family:sans-serif;"><h2>服务已关闭</h2><p style="color:#64748b;">可关闭此页面，下次双击启动图标即可重新打开。</p></div>';
+    }
+
+    async function refreshAll() {
+      await Promise.all([loadAreas(), loadStatus(), pollTaskState()]);
+    }
+
+    async function init() {
+      await loadConfig();
+      setDateMode('tomorrow');
+      await loadStatus();
+      await pollTaskState();
+      setInterval(pollTaskState, 800);
+      setInterval(updateCountdown, 500);
+    }
+
+    init();
+  </script>
+</body>
+
+</html>
