@@ -300,10 +300,11 @@ class BookingTaskManager(WatchWorkerMixin, BookingWorkerMixin):
             seat_timeout = max(0.5, min(10.0, float(params.get("seat_timeout", 2.0))))
             raw_dur = params.get("total_duration", 120.0 if is_snipe else 0.0)
             dur_val = 0.0 if (raw_dur is None or str(raw_dur).strip() == "") else float(raw_dur)
-            max_total = 86400.0 if is_watch else 900.0
+            max_total = 86400.0 if is_watch else (3600.0 if not is_snipe else 900.0)
             total_duration = 0.0 if dur_val <= 0 else max(5.0, min(max_total, dur_val))
             max_interval = 30.0 if is_watch else 5.0
-            interval = max(0.02, min(max_interval, float(params.get("interval", 0.05))))
+            default_interval = 3.0 if is_watch else 0.05
+            interval = max(0.02, min(max_interval, float(params.get("interval", default_interval))))
             req_timeout = max(0.5, min(10.0, float(params.get("req_timeout", 2.0))))
 
             target_dt: Optional[dt.datetime] = None

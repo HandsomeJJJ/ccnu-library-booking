@@ -18,7 +18,7 @@ from cryptography.hazmat.primitives import padding as sym_padding
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
 from ccnu import config
-from ccnu.client import decrypt_hmac_key
+from ccnu.client import CCNULibraryClient, decrypt_hmac_key, is_session_expired_response
 from ccnu.core import (
     AES_IV,
     AES_KEY,
@@ -208,6 +208,53 @@ class CoreTest(unittest.TestCase):
         self.assertEqual(decrypt_hmac_key(base64.b64encode(encrypted).decode()), plain.decode())
 
 
+class ClientSessionTest(unittest.TestCase):
+    class FakeResp:
+        def __init__(self, status_code=200, payload=None, content_type="application/json", url="https://kjyy.ccnu.edu.cn/api", history=None):
+            self.status_code = status_code
+            self.payload = payload
+            self.headers = {"Content-Type": content_type}
+            self.url = url
+            self.history = history or []
+
+        def json(self):
+            return self.payload
+
+        def raise_for_status(self):
+            if self.status_code >= 400:
+                raise RuntimeError(f"HTTP {self.status_code}")
+
+    def _client_returning(self, resp):
+        client = CCNULibraryClient()
+        client.token = "fake-token"
+        client.session.post = lambda *a, **k: resp
+        return client
+
+    def test_session_expired_variants_raise_permission_error(self) -> None:
+        cases = [
+            (200, {"status": False, "code": "20003"}),
+            (200, {"status": False, "code": 20003, "message": "token访问过期"}),
+            (200, {"status": False, "code": 401}),
+            (200, {"status": False, "message": "登录已过期，请重新登录"}),
+            (200, {"status": False, "msg": "token 已失效"}),
+            (401, None),
+            (403, None),
+            (200, None, "text/html; charset=utf-8"),
+        ]
+        for case in cases:
+            resp = self.FakeResp(*case)
+            with self.assertRaises(PermissionError):
+                self._client_returning(resp).api_post("/static/frontApi/user/getUserInfo", {})
+        self.assertFalse(is_session_expired_response({"status": True}))
+        self.assertFalse(is_session_expired_response({"status": False, "message": "座位已被预约"}))
+
+    def test_refresh_session_updates_user_info(self) -> None:
+        resp = self.FakeResp(payload={"status": True, "data": {"username": "u9", "fullName": "用户"}})
+        client = self._client_returning(resp)
+        self.assertEqual(client.refresh_session()["username"], "u9")
+        self.assertEqual(client.user_info["fullName"], "用户")
+
+
 class ConfigTest(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
@@ -276,9 +323,17 @@ class FakeClient:
         self.book_response = book_response or {"status": True, "message": "ok"}
         self.reservations = reservations
         self.book_calls, self.stop_calls, self.cancel_calls = [], 0, []
+        self.refresh_calls = 0
+        self.refresh_error = None
 
     def check_captcha_required(self, timeout=None):
         return False
+
+    def refresh_session(self):
+        self.refresh_calls += 1
+        if self.refresh_error is not None:
+            raise self.refresh_error
+        return self.user_info
 
     def get_free_seats(self, *_args, **_kwargs):
         return list(self.free_seats)
@@ -412,6 +467,73 @@ class ManagerTest(unittest.TestCase):
         state = self._wait()
         self.assertEqual(state["status"], "success")
         self.assertEqual((fake.stop_calls, fake.cancel_calls), (0, ["r2"]))
+
+    def test_watch_periodic_session_refresh(self) -> None:
+        fake = FakeClient(free_seats=[])
+        self._use(fake)
+        with mock.patch("ccnu.gui.workers.SESSION_KEEPALIVE_INTERVAL", 0.02):
+            self.manager.start_booking_task(
+                {"date": tomorrow_str(), "start": "08:00", "end": "22:00", "areas": ["2f-open"],
+                 "watch_targets": ["N2001"], "dry_run": True, "total_duration": 0, "interval": 0.02},
+                is_watch=True,
+            )
+            deadline = time.monotonic() + 3.0
+            while fake.refresh_calls == 0 and time.monotonic() < deadline:
+                time.sleep(0.01)
+            state = self.manager.stop_task()
+            self.manager._task_thread.join(timeout=2.0)
+        self.assertGreaterEqual(fake.refresh_calls, 1)
+        self.assertEqual(state["status"], "stopped")
+        logs = "\n".join(l["msg"] for l in state["logs"])
+        self.assertIn("定时会话保活成功", logs)
+
+    def test_watch_session_expired_triggers_relogin(self) -> None:
+        old_fake = FakeClient(free_seats=[])
+        old_fake.refresh_error = PermissionError("登录会话已过期")
+        new_fake = FakeClient(free_seats=[])
+        login_calls = []
+
+        def fake_login(username, password, tag, force_relogin=False):
+            login_calls.append(force_relogin)
+            return new_fake if force_relogin else old_fake
+
+        self.manager._login_account_with_retry = fake_login
+        with mock.patch("ccnu.gui.workers.SESSION_KEEPALIVE_INTERVAL", 0.02):
+            self.manager.start_booking_task(
+                {"date": tomorrow_str(), "start": "08:00", "end": "22:00", "areas": ["2f-open"],
+                 "watch_targets": ["N2001"], "dry_run": True, "total_duration": 0, "interval": 0.02},
+                is_watch=True,
+            )
+            deadline = time.monotonic() + 3.0
+            while new_fake.refresh_calls == 0 and time.monotonic() < deadline:
+                time.sleep(0.01)
+            state = self.manager.stop_task()
+            self.manager._task_thread.join(timeout=2.0)
+        logs = "\n".join(l["msg"] for l in state["logs"])
+        self.assertIn("定时检查发现登录会话已过期", logs)
+        self.assertIn("会话已自动续期成功", logs)
+        self.assertIn(True, login_calls)
+
+    def test_watch_expired_relogin_failure_stops_task(self) -> None:
+        old_fake = FakeClient(free_seats=[])
+        old_fake.refresh_error = PermissionError("会话已失效")
+
+        def fake_login(username, password, tag, force_relogin=False):
+            return old_fake if not force_relogin else None
+
+        self.manager._login_account_with_retry = fake_login
+        with mock.patch("ccnu.gui.workers.SESSION_KEEPALIVE_INTERVAL", 0.01):
+            self.manager.start_booking_task(
+                {"date": tomorrow_str(), "start": "08:00", "end": "22:00", "areas": ["2f-open"],
+                 "watch_targets": ["N2001"], "dry_run": True, "total_duration": 0, "interval": 0.02},
+                is_watch=True,
+            )
+            self.manager._task_thread.join(timeout=3.0)
+        state = self.manager.get_state()
+        self.assertEqual(state["status"], "failed")
+        self.assertIn("会话过期且重新登录失败", state["summary"])
+        logs = "\n".join(l["msg"] for l in state["logs"])
+        self.assertIn("定时检查发现登录会话已过期", logs)
 
     def test_concurrent_task_and_stop(self) -> None:
         self._use(FakeClient(free_seats=[]))

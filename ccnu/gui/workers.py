@@ -21,6 +21,10 @@ from ..core import (
     pick_seat,
 )
 
+SESSION_KEEPALIVE_INTERVAL = 30.0
+SESSION_KEEPALIVE_LOG_INTERVAL = 300.0
+
+
 class BookingWorkerMixin:
     """供 BookingTaskManager 混入的抢座工作方法（依赖宿主的状态字段与锁）。"""
 
@@ -54,6 +58,35 @@ class BookingWorkerMixin:
                 self._stop_event.wait(1.0)
         self.add_log(f"[{tag}] 多次尝试登录失败，请检查校园网连接或账号密码", "error")
         return None
+
+    def _keep_session_fresh(
+        self,
+        client: CCNULibraryClient,
+        username: str,
+        password: str,
+        tag: str,
+        last_check_mono: float,
+    ) -> Tuple[Optional[CCNULibraryClient], float]:
+        """定时刷新登录信息，防止长时间任务中会话过期；发现过期立即自动重登。"""
+        now = time.monotonic()
+        if now - last_check_mono < SESSION_KEEPALIVE_INTERVAL:
+            return client, last_check_mono
+        try:
+            client.refresh_session()
+            if now - getattr(self, "_keepalive_log_mono", 0.0) >= SESSION_KEEPALIVE_LOG_INTERVAL:
+                self._keepalive_log_mono = now
+                self.add_log(f"[{tag}] 定时会话保活成功（登录状态正常）", "info")
+            return client, now
+        except PermissionError:
+            self.add_log(f"[{tag}] 定时检查发现登录会话已过期，正在自动重新登录...", "warn")
+            new_client = self._login_account_with_retry(username, password, tag, force_relogin=True)
+            if new_client is None:
+                return None, now
+            self.add_log(f"[{tag}] 会话已自动续期成功", "success")
+            return new_client, time.monotonic()
+        except Exception as exc:
+            self.add_log(f"[{tag}] 定时会话检查失败（稍后重试）: {exc}", "warn")
+            return client, now
 
     def _run_single_account(
         self,
@@ -95,7 +128,13 @@ class BookingWorkerMixin:
             )
             if client is None or self._stop_event.is_set():
                 return False, f"[{tag}] 登录失败"
+            last_session_check = time.monotonic()
             while not self._stop_event.is_set():
+                client, last_session_check = self._keep_session_fresh(
+                    client, username, password, tag, last_session_check
+                )
+                if client is None:
+                    return False, f"[{tag}] 会话过期且重新登录失败"
                 rem = fire_mono - time.monotonic()
                 if rem <= 0:
                     break
@@ -131,8 +170,14 @@ class BookingWorkerMixin:
         tried_seat_ids: Set[str] = set()
         captcha_checked = False
         last_empty_log_mono = 0.0
+        last_session_check = time.monotonic()
 
         while not self._stop_event.is_set() and time.monotonic() < run_deadline:
+            client, last_session_check = self._keep_session_fresh(
+                client, username, password, tag, last_session_check
+            )
+            if client is None:
+                return False, f"[{tag}] 会话过期且重新登录失败"
             if not captcha_checked:
                 try:
                     if client.check_captcha_required(timeout=req_timeout):
@@ -511,8 +556,14 @@ class WatchWorkerMixin:
         tried_target_ids: Set[str] = set()
         last_empty_log_mono = 0.0
         captcha_checked = False
+        last_session_check = time.monotonic()
 
         while not self._stop_event.is_set() and time.monotonic() < run_deadline:
+            client, last_session_check = self._keep_session_fresh(
+                client, username, password, tag, last_session_check
+            )
+            if client is None:
+                return False, f"[{tag}] 会话过期且重新登录失败"
             if not captcha_checked:
                 try:
                     if client.check_captcha_required(timeout=req_timeout):

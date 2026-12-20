@@ -28,6 +28,46 @@ from .core import (
 )
 
 
+SESSION_EXPIRED_CODES = {"20003", "401"}
+SESSION_EXPIRED_KEYWORDS = (
+    "登录已过期",
+    "登录过期",
+    "登录失效",
+    "登录已失效",
+    "会话过期",
+    "会话已过期",
+    "会话失效",
+    "会话已失效",
+    "token过期",
+    "token 过期",
+    "token已过期",
+    "token访问过期",
+    "token失效",
+    "token 失效",
+    "token无效",
+    "token 无效",
+    "未登录",
+    "请重新登录",
+    "重新登录",
+    "认证过期",
+    "认证失效",
+)
+
+
+def is_session_expired_response(data: Any) -> bool:
+    """判断 API 响应是否表示登录会话已失效（兼容不同错误码与文案）。"""
+    if not isinstance(data, dict):
+        return False
+    if str(data.get("code", "")).strip() in SESSION_EXPIRED_CODES:
+        return True
+    msg = f"{data.get('message') or ''} {data.get('msg') or ''}".lower()
+    if any(k in msg for k in SESSION_EXPIRED_KEYWORDS):
+        return True
+    return any(k in msg for k in ("token", "会话", "登录")) and any(
+        k in msg for k in ("过期", "失效", "无效", "超时")
+    )
+
+
 def decrypt_hmac_key(b64_ciphertext: str) -> str:
     """使用 AES-128-CBC / PKCS7 解密 getSysSet/PC 返回的 hmacKey。"""
     raw = base64.b64decode(b64_ciphertext)
@@ -40,7 +80,7 @@ def decrypt_hmac_key(b64_ciphertext: str) -> str:
 
 
 class CCNULibraryClient:
-    def __init__(self, timeout: float = 10.0) -> None:
+    def __init__(self, timeout: float = 5.0) -> None:
         self.session = requests.Session()
         self.session.headers.update(
             {
@@ -116,11 +156,25 @@ class CCNULibraryClient:
             headers=self._build_api_headers("POST"),
             timeout=self.timeout if timeout is None else timeout,
         )
+        if resp.status_code in (401, 403) or self._is_login_redirect(resp):
+            raise PermissionError(f"登录会话已过期 (HTTP {resp.status_code})，请重新登录")
         resp.raise_for_status()
+        content_type = resp.headers.get("Content-Type", "").lower()
+        if "html" in content_type:
+            raise PermissionError("登录会话已过期（返回登录页），请重新登录")
         data = resp.json()
-        if str(data.get("code")) == "20003":
-            raise PermissionError("登录会话已过期 (code=20003)，请重新登录")
+        if is_session_expired_response(data):
+            detail = data.get("message") or data.get("msg") or data.get("code") or ""
+            raise PermissionError(f"登录会话已过期: {detail}，请重新登录")
         return data
+
+    @staticmethod
+    def _is_login_redirect(resp: requests.Response) -> bool:
+        urls = [getattr(resp, "url", "") or ""]
+        for hist in getattr(resp, "history", None) or []:
+            urls.append(getattr(hist, "url", "") or "")
+            urls.append(hist.headers.get("Location", "") if hasattr(hist, "headers") else "")
+        return any("cas/login" in u.lower() or "/login" in u.lower() for u in urls if isinstance(u, str))
 
     # ---- 登录 ----
 
@@ -256,6 +310,12 @@ class CCNULibraryClient:
         if not res.get("status"):
             raise RuntimeError(f"获取用户信息失败: {res}")
         return res.get("data") or {}
+
+    def refresh_session(self) -> Dict[str, Any]:
+        """定时保活：轻量拉取用户信息刷新会话，同时尽早发现登录过期。"""
+        info = self.get_user_info()
+        self.user_info = info
+        return info
 
     def get_building_floor_dates(self) -> Dict[str, Any]:
         res = self.api_post("/static/frontApi/res/buildingFloorDate", {})
