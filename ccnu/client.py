@@ -7,6 +7,7 @@ import hashlib
 import hmac
 import json
 import re
+import threading
 import time
 import urllib.parse
 import uuid
@@ -94,6 +95,7 @@ class CCNULibraryClient:
             }
         )
         self.timeout = timeout
+        self._lock = threading.RLock()
         self.token: Optional[str] = None
         self.user_info: Dict[str, Any] = {}
         self.sys_set: Dict[str, Any] = {}
@@ -104,12 +106,13 @@ class CCNULibraryClient:
 
     def fetch_sys_set(self) -> Dict[str, Any]:
         url = f"{BASE_API}/static/public/cg/getSysSet/PC"
-        resp = self.session.post(
-            url,
-            json={},
-            headers={"Content-Type": "application/json;charset=UTF-8", "loginType": "PC"},
-            timeout=self.timeout,
-        )
+        with self._lock:
+            resp = self.session.post(
+                url,
+                json={},
+                headers={"Content-Type": "application/json;charset=UTF-8", "loginType": "PC"},
+                timeout=self.timeout,
+            )
         resp.raise_for_status()
         payload = resp.json()
         if not payload.get("status"):
@@ -150,12 +153,13 @@ class CCNULibraryClient:
         timeout: Optional[float] = None,
     ) -> Dict[str, Any]:
         url = f"{BASE_API}{path}"
-        resp = self.session.post(
-            url,
-            json={} if body is None else body,
-            headers=self._build_api_headers("POST"),
-            timeout=self.timeout if timeout is None else timeout,
-        )
+        with self._lock:
+            resp = self.session.post(
+                url,
+                json={} if body is None else body,
+                headers=self._build_api_headers("POST"),
+                timeout=self.timeout if timeout is None else timeout,
+            )
         if resp.status_code in (401, 403) or self._is_login_redirect(resp):
             raise PermissionError(f"登录会话已过期 (HTTP {resp.status_code})，请重新登录")
         resp.raise_for_status()

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import datetime as dt
+import re
+import threading
 import time
 from typing import Any, Dict, List, Optional, Set, Tuple
 
@@ -23,6 +25,21 @@ from ..core import (
 
 SESSION_KEEPALIVE_INTERVAL = 30.0
 SESSION_KEEPALIVE_LOG_INTERVAL = 300.0
+BOOK_IDLE_LOG_INTERVAL = 10.0
+WATCH_PROGRESS_LOG_INTERVAL = 30.0
+
+
+def consecutive_pair_label(label: str) -> Optional[str]:
+    """返回同一桌的相邻连号标签：奇数起始配对（如 N2001 -> N2002）。"""
+    text = str(label or "").strip().upper()
+    m = re.match(r"^(.*?)(\d+)$", text)
+    if not m:
+        return None
+    prefix, digits = m.groups()
+    num = int(digits)
+    if num % 2 == 0:
+        return None
+    return f"{prefix}{num + 1:0{len(digits)}d}"
 
 
 class BookingWorkerMixin:
@@ -34,22 +51,19 @@ class BookingWorkerMixin:
         password: str,
         tag: str,
         force_relogin: bool = False,
+        failed_token: Optional[str] = None,
     ) -> Optional[CCNULibraryClient]:
         for attempt in range(1, 5):
             if self._stop_event.is_set():
                 return None
             try:
-                if not force_relogin and attempt == 1:
-                    with self._lock:
-                        if (
-                            self._client is not None
-                            and self._client.token
-                            and self._client_username == username
-                        ):
-                            return self._client
-                client = CCNULibraryClient()
-                client.login_cas(username, password)
-                return client
+                # 同一账号的多个任务/页面共用一份登录会话，避免互相顶掉 token
+                return self.manager.login_shared_client(
+                    username,
+                    password,
+                    force_relogin=force_relogin,
+                    failed_token=failed_token,
+                )
             except ValueError as exc:
                 self.add_log(f"[{tag}] 登录失败: {exc}", "error")
                 return None
@@ -79,7 +93,9 @@ class BookingWorkerMixin:
             return client, now
         except PermissionError:
             self.add_log(f"[{tag}] 定时检查发现登录会话已过期，正在自动重新登录...", "warn")
-            new_client = self._login_account_with_retry(username, password, tag, force_relogin=True)
+            new_client = self._login_account_with_retry(
+                username, password, tag, force_relogin=True, failed_token=client.token
+            )
             if new_client is None:
                 return None, now
             self.add_log(f"[{tag}] 会话已自动续期成功", "success")
@@ -187,7 +203,7 @@ class BookingWorkerMixin:
                     captcha_checked = True
                 except PermissionError:
                     self.add_log(f"[{tag}] 会话过期 (20003)，正在自动重新登录...", "warn")
-                    new_client = self._login_account_with_retry(username, password, tag, force_relogin=True)
+                    new_client = self._login_account_with_retry(username, password, tag, force_relogin=True, failed_token=client.token)
                     if new_client is None:
                         return False, f"[{tag}] 重新登录失败"
                     client = new_client
@@ -207,7 +223,7 @@ class BookingWorkerMixin:
                 )
             except PermissionError:
                 self.add_log(f"[{tag}] 扫描空位时会话过期 (20003)，正在自动重新登录...", "warn")
-                new_client = self._login_account_with_retry(username, password, tag, force_relogin=True)
+                new_client = self._login_account_with_retry(username, password, tag, force_relogin=True, failed_token=client.token)
                 if new_client is None:
                     return False, f"[{tag}] 重新登录失败"
                 client = new_client
@@ -218,7 +234,7 @@ class BookingWorkerMixin:
                 if tried_seat_ids:
                     self.add_log(f"[{tag}] 本轮候选座位均已尝试，清空冷却列表重新全量刷新空位...", "warn")
                     tried_seat_ids.clear()
-                elif now_m - last_empty_log_mono >= 3.0:
+                elif now_m - last_empty_log_mono >= BOOK_IDLE_LOG_INTERVAL:
                     self.add_log(f"[{tag}] 已扫描 {cur_scans} 轮，当前暂无空位或服务器繁忙，持续刷新中...", "info")
                     last_empty_log_mono = now_m
                 self._stop_event.wait(interval)
@@ -304,7 +320,7 @@ class BookingWorkerMixin:
 
                     except PermissionError:
                         self.add_log(f"[{tag}] 会话过期 (20003)，正在自动重新登录...", "warn")
-                        new_client = self._login_account_with_retry(username, password, tag, force_relogin=True)
+                        new_client = self._login_account_with_retry(username, password, tag, force_relogin=True, failed_token=client.token)
                         if new_client is None:
                             return False, f"[{tag}] 重新登录失败"
                         client = new_client
@@ -405,7 +421,7 @@ class BookingWorkerMixin:
                     self.add_log(f"[{tag}] 未在所选区域定位到优先座位号，将按区域优先级选座", "warn")
                 return client, matched
             except PermissionError:
-                client = self._login_account_with_retry(username, password, tag, force_relogin=True)
+                client = self._login_account_with_retry(username, password, tag, force_relogin=True, failed_token=client.token)
                 if client is None:
                     return None, []
             except Exception as exc:
@@ -464,6 +480,389 @@ class BookingWorkerMixin:
             if picked:
                 return area, picked
         return None
+
+    def _find_next_pair(
+        self,
+        client: CCNULibraryClient,
+        areas: List[AreaInfo],
+        make_date: str,
+        start_min: int,
+        end_min: int,
+        preferred: List[str],
+        excluded: List[str],
+        tried_pairs: Set[str],
+        req_timeout: float,
+        preferred_areas: Optional[List[AreaInfo]] = None,
+    ) -> Optional[Tuple[AreaInfo, Dict[str, Any], Dict[str, Any], str]]:
+        """查找同一区域中相邻的一对连号空位（如 N2001 + N2002）。"""
+        pref_up = [str(p).strip().upper() for p in preferred if str(p).strip()]
+
+        def _fetch_pairs(area: AreaInfo):
+            if self._stop_event.is_set():
+                return None
+            try:
+                free_seats = client.get_free_seats(
+                    area.room_id, make_date, start_min, end_min, timeout=req_timeout
+                )
+            except PermissionError:
+                raise
+            except Exception as exc:
+                self.add_log(f"  刷新 [{area.name}] 空位超时/繁忙: {exc}", "warn")
+                return None
+            free_seats = filter_excluded_seats(free_seats, excluded)
+            by_label: Dict[str, Dict[str, Any]] = {}
+            for seat in free_seats:
+                lbl = str(seat.get("label", "")).strip().upper()
+                if lbl:
+                    by_label[lbl] = seat
+            pairs = []
+            for lbl, seat in by_label.items():
+                partner = consecutive_pair_label(lbl)
+                if not partner:
+                    continue
+                other = by_label.get(partner)
+                if other is None or str(other.get("id")) == str(seat.get("id")):
+                    continue
+                key = f"{lbl}+{partner}"
+                if key in tried_pairs:
+                    continue
+                pref_rank = len(pref_up) + 1
+                for idx, pref in enumerate(pref_up):
+                    if pref in (lbl, partner):
+                        pref_rank = idx
+                        break
+                num = int(lbl[len(lbl.rstrip("0123456789")):])
+                pairs.append((pref_rank, num, lbl, seat, other, key))
+            pairs.sort(key=lambda item: (item[0], item[1], item[2]))
+            return pairs or None
+
+        if pref_up:
+            for area in preferred_areas or []:
+                pairs = _fetch_pairs(area)
+                if pairs and pairs[0][0] < len(pref_up):
+                    _, _, _, s1, s2, key = pairs[0]
+                    return area, s1, s2, key
+        for area in areas:
+            pairs = _fetch_pairs(area)
+            if pairs:
+                _, _, _, s1, s2, key = pairs[0]
+                return area, s1, s2, key
+        return None
+
+    def _run_consecutive_accounts(
+        self,
+        accounts: List[Dict[str, Any]],
+        areas: List[AreaInfo],
+        make_date: str,
+        start_min: int,
+        end_min: int,
+        preferred: List[str],
+        excluded: List[str],
+        seat_timeout: float,
+        total_duration: float,
+        interval: float,
+        req_timeout: float,
+        dry_run: bool,
+        target_dt: Optional[dt.datetime],
+    ) -> Tuple[bool, str]:
+        """连号模式：两个账号协作预约同区域相邻连号（如 N2001 + N2002）。"""
+        metas = [
+            (a["username"], a["password"], a.get("label") or a["username"])
+            for a in accounts
+        ]
+        tags = [m[2] for m in metas]
+        clients: List[Optional[CCNULibraryClient]] = [None, None]
+
+        if target_dt and dt.datetime.now() < target_dt:
+            self.add_log(f"[连号] 2 个账号开始提前登录预热: {tags[0]} / {tags[1]} ...")
+        else:
+            self.add_log(f"[连号] 正在校验 2 个账号登录状态: {tags[0]} / {tags[1]} ...")
+
+        for idx, (username, password, tag) in enumerate(metas):
+            client = self._login_account_with_retry(username, password, tag)
+            if client is None or self._stop_event.is_set():
+                return False, f"[{tag}] 登录失败"
+            clients[idx] = client
+            self.add_log(f"[{tag}] 已登录: {client.user_info.get('fullName', '')} ({username})")
+
+        preferred_areas: List[AreaInfo] = []
+        if preferred:
+            client0, preferred_areas = self._prewarm_preferred_areas(
+                clients[0], metas[0][0], metas[0][1], tags[0], areas, preferred, req_timeout
+            )
+            if client0 is None or self._stop_event.is_set():
+                return False, f"[{tags[0]}] 登录失败"
+            clients[0] = client0
+
+        # 两个账号都检查一次滑块风控，避免开抢后才发现某个账号需要验证码
+        for idx, (username, password, tag) in enumerate(metas):
+            client = clients[idx]
+            need_captcha = False
+            try:
+                need_captcha = client.check_captcha_required(timeout=req_timeout)
+            except PermissionError:
+                new_client = self._login_account_with_retry(
+                    username, password, tag, force_relogin=True, failed_token=client.token
+                )
+                if new_client is None:
+                    return False, f"[{tag}] 重新登录失败"
+                clients[idx] = new_client
+                try:
+                    need_captcha = new_client.check_captcha_required(timeout=req_timeout)
+                except Exception as exc:
+                    self.add_log(f"[{tag}] 检查风控状态超时/繁忙（继续尝试查座）: {exc}", "warn")
+            except Exception as exc:
+                self.add_log(f"[{tag}] 检查风控状态超时/繁忙（继续尝试查座）: {exc}", "warn")
+            if need_captcha:
+                msg = (
+                    f"[{tag}] 系统当前要求滑块验证码（高峰期风控），请在浏览器中手动完成验证。"
+                    "约连号需要两个账号都无验证码。"
+                )
+                self.add_log(msg, "warn")
+                return False, msg
+
+        last_checks = [time.monotonic(), time.monotonic()]
+        if target_dt and dt.datetime.now() < target_dt:
+            fire_mono = time.monotonic() + max(0.0, (target_dt - dt.datetime.now()).total_seconds())
+            while not self._stop_event.is_set():
+                for idx, (username, password, tag) in enumerate(metas):
+                    client, last_checks[idx] = self._keep_session_fresh(
+                        clients[idx], username, password, tag, last_checks[idx]
+                    )
+                    if client is None:
+                        return False, f"[{tag}] 会话过期且重新登录失败"
+                    clients[idx] = client
+                rem = fire_mono - time.monotonic()
+                if rem <= 0:
+                    break
+                if rem > 0.05:
+                    self._stop_event.wait(max(0.005, rem - 0.02))
+                else:
+                    time.sleep(0.002)
+            if self._stop_event.is_set():
+                return False, "[连号] 已停止"
+            self.add_log("[连号] 到达开抢时刻，两个账号同时抢连号开始！", "info")
+
+        with self._lock:
+            self.status = "running"
+            self.target_ts = None
+            if self.run_start_mono is None:
+                self.run_start_mono = time.monotonic()
+
+        run_deadline = float("inf") if total_duration <= 0 else (time.monotonic() + total_duration)
+        tried_pairs: Set[str] = set()
+        last_empty_log_mono = 0.0
+        last_checks = [time.monotonic(), time.monotonic()]
+
+        while not self._stop_event.is_set() and time.monotonic() < run_deadline:
+            for idx, (username, password, tag) in enumerate(metas):
+                client, last_checks[idx] = self._keep_session_fresh(
+                    clients[idx], username, password, tag, last_checks[idx]
+                )
+                if client is None:
+                    return False, f"[{tag}] 会话过期且重新登录失败"
+                clients[idx] = client
+
+            with self._lock:
+                self.scan_count += 1
+                cur_scans = self.scan_count
+
+            try:
+                pick = self._find_next_pair(
+                    clients[0],
+                    areas,
+                    make_date,
+                    start_min,
+                    end_min,
+                    preferred,
+                    excluded,
+                    tried_pairs,
+                    req_timeout,
+                    preferred_areas,
+                )
+            except PermissionError:
+                tag = tags[0]
+                self.add_log(f"[{tag}] 扫描连号空位时会话过期 (20003)，正在自动重新登录...", "warn")
+                new_client = self._login_account_with_retry(
+                    metas[0][0], metas[0][1], tag, force_relogin=True, failed_token=clients[0].token
+                )
+                if new_client is None:
+                    return False, f"[{tag}] 重新登录失败"
+                clients[0] = new_client
+                continue
+
+            if pick is None:
+                now_m = time.monotonic()
+                if tried_pairs:
+                    self.add_log("[连号] 本轮连号候选均已尝试，清空冷却重新全量扫描...", "warn")
+                    tried_pairs.clear()
+                elif now_m - last_empty_log_mono >= BOOK_IDLE_LOG_INTERVAL:
+                    self.add_log(
+                        f"[连号] 已扫描 {cur_scans} 轮，当前暂无可用的相邻连号空位，持续刷新中...",
+                        "info",
+                    )
+                    last_empty_log_mono = now_m
+                self._stop_event.wait(interval)
+                continue
+
+            area, seat1, seat2, pair_key = pick
+            labels = [
+                str(seat1.get("label", seat1.get("id"))),
+                str(seat2.get("label", seat2.get("id"))),
+            ]
+            seat_ids = [str(seat1.get("id")), str(seat2.get("id"))]
+            seat_start = time.monotonic()
+            with self._lock:
+                self.current_area = area.name
+                self.current_seat = f"{labels[0]}+{labels[1]}"
+                self.seat_start_mono = seat_start
+            self.add_log(
+                f"[连号] 锁定相邻连号: [{area.name}] {labels[0]} + {labels[1]}"
+                f"（{tags[0]}→{labels[0]}, {tags[1]}→{labels[1]}，"
+                f"最多坚持 {seat_timeout:.1f}s）",
+                "info",
+            )
+
+            if dry_run:
+                msg = (
+                    f"[连号][演练成功] {area.name} {labels[0]} + {labels[1]}"
+                    f"（{tags[0]}、{tags[1]}，{make_date} {format_minute(start_min)}-{format_minute(end_min)}）"
+                )
+                self.add_log(msg, "success")
+                return True, msg
+
+            seat_deadline = min(run_deadline, seat_start + seat_timeout)
+            booked = [False, False]
+            seat_taken = False
+            hard_stop_msg: Optional[str] = None
+            seat_try = 0
+
+            while (
+                not self._stop_event.is_set()
+                and time.monotonic() < seat_deadline
+                and not all(booked)
+            ):
+                rem_seat = seat_deadline - time.monotonic()
+                if rem_seat <= 0:
+                    break
+                eff_timeout = max(0.3, min(req_timeout, rem_seat))
+                seat_try += 1
+                pending = [i for i in (0, 1) if not booked[i]]
+                results: List[Optional[Dict[str, Any]]] = [None, None]
+                errors: List[Optional[Exception]] = [None, None]
+
+                def _submit(idx: int) -> None:
+                    try:
+                        with self._lock:
+                            self.attempt_count += 1
+                        results[idx] = clients[idx].book_seat(
+                            seat_ids[idx], make_date, start_min, end_min, timeout=eff_timeout
+                        )
+                    except Exception as exc:
+                        errors[idx] = exc
+
+                threads = [
+                    threading.Thread(target=_submit, args=(i,), daemon=True) for i in pending
+                ]
+                for t in threads:
+                    t.start()
+                for t in threads:
+                    t.join()
+
+                for idx in pending:
+                    tag = tags[idx]
+                    label = labels[idx]
+                    exc = errors[idx]
+                    if exc is not None:
+                        if isinstance(exc, PermissionError):
+                            self.add_log(f"[{tag}] 连号预约时会话过期 (20003)，正在自动重新登录...", "warn")
+                            new_client = self._login_account_with_retry(
+                                metas[idx][0],
+                                metas[idx][1],
+                                tag,
+                                force_relogin=True,
+                                failed_token=clients[idx].token,
+                            )
+                            if new_client is None:
+                                return False, f"[{tag}] 重新登录失败"
+                            clients[idx] = new_client
+                        elif isinstance(exc, (requests.Timeout, requests.ConnectionError)):
+                            if seat_try <= 2 or seat_try % 4 == 0:
+                                self.add_log(f"  [{tag}][{label}] 网络繁忙/请求超时，继续重试...", "warn")
+                        else:
+                            if seat_try <= 2 or seat_try % 4 == 0:
+                                self.add_log(f"  [{tag}][{label}] 接口异常: {exc}", "warn")
+                        continue
+
+                    res = results[idx] or {}
+                    if res.get("status"):
+                        booked[idx] = True
+                        self.add_log(
+                            f"[{tag}] 连号预约成功！{area.name} 座位 {label} "
+                            f"（{make_date} {format_minute(start_min)}-{format_minute(end_min)}）",
+                            "success",
+                        )
+                        continue
+                    err_msg = str(res.get("message") or res)
+                    if any(k in err_msg for k in HARD_STOP_KEYWORDS):
+                        hard_stop_msg = hard_stop_msg or f"[{tag}] 预约中止: {err_msg}"
+                        self.add_log(hard_stop_msg, "warn")
+                    elif any(k in err_msg for k in SEAT_TAKEN_KEYWORDS):
+                        seat_taken = True
+                        self.add_log(
+                            f"  [{tag}][{label}] {err_msg}，连号已被抢占，切换下一组连号...",
+                            "warn",
+                        )
+                    elif seat_try <= 3 or seat_try % 5 == 0:
+                        elapsed_s = time.monotonic() - seat_start
+                        self.add_log(
+                            f"  [{tag}][{label}] 第 {seat_try} 次 ({elapsed_s:.1f}s/{seat_timeout:.1f}s) "
+                            f"服务器返回: {err_msg} → 继续刷新重试",
+                            "warn",
+                        )
+
+                if all(booked) or seat_taken or hard_stop_msg:
+                    break
+                rem_wait = seat_deadline - time.monotonic()
+                if rem_wait <= 0:
+                    break
+                self._stop_event.wait(min(interval, rem_wait))
+
+            if all(booked):
+                msg = (
+                    f"[连号] 预约成功！{area.name} {labels[0]} + {labels[1]}"
+                    f"（{tags[0]}、{tags[1]}，{make_date} {format_minute(start_min)}-{format_minute(end_min)}）"
+                )
+                self.add_log(msg, "success")
+                return True, msg
+            if any(booked):
+                done_i = 0 if booked[0] else 1
+                fail_i = 1 - done_i
+                msg = (
+                    f"[连号] 部分成功：{tags[done_i]} 已约到 {labels[done_i]}，"
+                    f"{tags[fail_i]} 未约到 {labels[fail_i]}"
+                )
+                if hard_stop_msg:
+                    msg += f"（{hard_stop_msg}）"
+                self.add_log(msg, "warn")
+                return True, msg
+            if hard_stop_msg:
+                return False, hard_stop_msg
+            if self._stop_event.is_set():
+                return False, "[连号] 已停止"
+
+            tried_pairs.add(pair_key)
+            with self._lock:
+                self.switched_count += 1
+            if not seat_taken and time.monotonic() < run_deadline:
+                self.add_log(
+                    f"[连号] {labels[0]}+{labels[1]} 已坚持 {seat_timeout:.1f}s 仍未全部成功，切换下一组连号...",
+                    "warn",
+                )
+
+        msg = f"[连号] 已达到总抢座时长 ({total_duration:.0f}s)，暂未约到可用连号。"
+        self.add_log(msg, "warn")
+        return False, msg
 
 
 class WatchWorkerMixin:
@@ -572,7 +971,7 @@ class WatchWorkerMixin:
                         return False, msg
                     captcha_checked = True
                 except PermissionError:
-                    new_client = self._login_account_with_retry(username, password, tag, force_relogin=True)
+                    new_client = self._login_account_with_retry(username, password, tag, force_relogin=True, failed_token=client.token)
                     if new_client is None:
                         return False, f"[{tag}] 重新登录失败"
                     client = new_client
@@ -592,7 +991,7 @@ class WatchWorkerMixin:
                 cur = find_reservation_for_date(cur_raw, last_res, make_date)
             except PermissionError:
                 self.add_log(f"[{tag}] 查询预约时会话过期 (20003)，正在自动重新登录...", "warn")
-                new_client = self._login_account_with_retry(username, password, tag, force_relogin=True)
+                new_client = self._login_account_with_retry(username, password, tag, force_relogin=True, failed_token=client.token)
                 if new_client is None:
                     return False, f"[{tag}] 重新登录失败"
                 client = new_client
@@ -613,7 +1012,7 @@ class WatchWorkerMixin:
                 )
             except PermissionError:
                 self.add_log(f"[{tag}] 扫描座位时会话过期 (20003)，正在自动重新登录...", "warn")
-                new_client = self._login_account_with_retry(username, password, tag, force_relogin=True)
+                new_client = self._login_account_with_retry(username, password, tag, force_relogin=True, failed_token=client.token)
                 if new_client is None:
                     return False, f"[{tag}] 重新登录失败"
                 client = new_client
@@ -622,7 +1021,7 @@ class WatchWorkerMixin:
             if pick is None:
                 if tried_target_ids:
                     tried_target_ids.clear()
-                elif time.monotonic() - last_empty_log_mono >= 5.0:
+                elif time.monotonic() - last_empty_log_mono >= WATCH_PROGRESS_LOG_INTERVAL:
                     self.add_log(
                         f"[{tag}] 已蹲点 {cur_scans} 轮，目标座位暂未空出，持续监控中...", "info"
                     )
@@ -689,7 +1088,7 @@ class WatchWorkerMixin:
                 except PermissionError:
                     # 会话过期时先重新登录并回到外层重新查询预约状态，避免状态不同步时盲目提交
                     self.add_log(f"[{tag}] {end_action}时会话过期 (20003)，正在自动重新登录...", "warn")
-                    new_client = self._login_account_with_retry(username, password, tag, force_relogin=True)
+                    new_client = self._login_account_with_retry(username, password, tag, force_relogin=True, failed_token=client.token)
                     with self._lock:
                         claimed_seat_ids.discard(seat_id)
                     if new_client is None:
@@ -737,7 +1136,7 @@ class WatchWorkerMixin:
                         self.add_log(f"[{tag}] 预约中止: {book_err}", "warn")
                         break
                 except PermissionError:
-                    new_client = self._login_account_with_retry(username, password, tag, force_relogin=True)
+                    new_client = self._login_account_with_retry(username, password, tag, force_relogin=True, failed_token=client.token)
                     if new_client is None:
                         break
                     client = new_client

@@ -281,7 +281,7 @@ class GuiRequestHandler(BaseHTTPRequestHandler):
                 return
 
             if path == "/api/task/stop":
-                state = self.manager.stop_task()
+                state = self.manager.stop_task(body.get("mode") or None)
                 self._send_json({"ok": True, "state": state})
                 return
 

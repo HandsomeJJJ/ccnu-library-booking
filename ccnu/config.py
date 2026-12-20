@@ -18,6 +18,11 @@ def _resolve_path(path: Optional[Path]) -> Path:
     return Path(path) if path is not None else CONFIG_PATH
 
 
+def get_log_dir() -> Path:
+    """任务日志目录（与当前配置文件同级的 logs/，便于整体迁移）。"""
+    return CONFIG_PATH.parent / "logs"
+
+
 def clean_seat_codes(value: Any) -> List[str]:
     """清洗座位号列表：去空白、去重（不区分大小写），保持顺序。"""
     if not isinstance(value, (list, tuple)):

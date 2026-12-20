@@ -1020,6 +1020,16 @@
             : parsedDur,
           dry_run: document.getElementById('dryRunCheck').checked,
         };
+        if (!isWatch) {
+          const consecEl = document.getElementById(
+            isSnipe ? 'snipeConsecutive' : 'bookConsecutive'
+          );
+          payload.consecutive = !!(consecEl && consecEl.checked);
+          if (payload.consecutive && pickedAccounts.length !== 2) {
+            showToast('勾选「约连号」需要恰好勾选 2 个账号');
+            return;
+          }
+        }
 
         const readNumber = (id, fallback) =>
           parseFloat(document.getElementById(id).value) || fallback;
@@ -1053,83 +1063,151 @@
         showToast(`${label}任务已启动`);
       }
 
-      async function stopTask() {
+      async function stopTask(mode) {
         const res = await fetch('/api/task/stop', {
           method: 'POST',
-          body: '{}',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(mode ? { mode } : {}),
         });
         const data = await res.json();
         if (data.ok) {
           renderTaskState(data.state);
-          showToast('已停止当前任务');
+          const label = { snipe: '定时抢座', book: '立即预约', watch: '蹲点换座' }[mode];
+          showToast(label ? `已停止${label}` : '已停止当前任务');
         }
       }
 
+      const MODE_SHORT_LABELS = { snipe: '定时', book: '立即', watch: '蹲点' };
+      const MODE_FULL_LABELS = { snipe: '定时抢座', book: '立即预约', watch: '蹲点换座' };
+      const lastTaskStatuses = {};
+      let currentLogs = [];
+
+      function renderLogs() {
+        const logBox = document.getElementById('logBox');
+        if (!logBox) return;
+        const filterEl = document.getElementById('logModeFilter');
+        const filter = filterEl ? filterEl.value : 'all';
+        const logs = (currentLogs || []).filter(
+          (item) => filter === 'all' || (item.mode || '') === filter
+        );
+        if (!logs.length) {
+          logBox.innerHTML =
+            '<div class="log-line"><span class="log-time">--:--:--</span>暂无日志记录</div>';
+          return;
+        }
+        const atBottom =
+          logBox.scrollTop + logBox.clientHeight >= logBox.scrollHeight - 28;
+        logBox.innerHTML = logs
+          .map((item) => {
+            const mode = item.mode || '';
+            const modeBadge = mode
+              ? `<span class="log-mode log-mode-${escapeHtml(mode)}">[${escapeHtml(MODE_SHORT_LABELS[mode] || mode)}]</span>`
+              : '';
+            return (
+              `<div class="log-line log-${escapeHtml(item.level || 'info')}">` +
+              `<span class="log-time">[${escapeHtml(item.time || '')}]</span>${modeBadge}${escapeHtml(item.msg || '')}</div>`
+            );
+          })
+          .join('');
+        if (atBottom) logBox.scrollTop = logBox.scrollHeight;
+      }
+
       function renderTaskState(st) {
-        if (lastStatus !== 'success' && st.status === 'success') {
-          playSuccessChime();
-          const okLabel = st.mode === 'watch' ? '蹲点换座成功' : '预约成功';
-          showToast(`${okLabel}！请查看右侧预约记录`);
-          loadStatus();
-        }
-        const wasBusy = lastStatus === 'waiting' || lastStatus === 'running';
-        const isBusyNow = st.status === 'waiting' || st.status === 'running';
-        if (
-          !wasBusy &&
-          isBusyNow &&
-          st.mode &&
-          ['snipe', 'book', 'watch'].includes(st.mode)
-        ) {
-          switchMode(st.mode);
-        }
+        const tasks = st.tasks || {};
+        ['snipe', 'book', 'watch'].forEach((mode) => {
+          const task = tasks[mode] || { status: 'idle' };
+          const prev = lastTaskStatuses[mode] || 'idle';
+          if (prev !== 'success' && task.status === 'success') {
+            playSuccessChime();
+            const okLabel =
+              mode === 'watch' ? '蹲点换座成功' : `${MODE_FULL_LABELS[mode] || ''}成功`;
+            showToast(`${okLabel}！请查看右侧预约记录`);
+            loadStatus();
+          }
+          lastTaskStatuses[mode] = task.status || 'idle';
+        });
         lastStatus = st.status;
 
+        const activeTasks = Object.values(tasks).filter(
+          (t) => t.status === 'waiting' || t.status === 'running'
+        );
+        const runningTasks = activeTasks.filter((t) => t.status === 'running');
         const tag = document.getElementById('taskStatusTag');
-        const runningLabel =
-          st.mode === 'watch'
-            ? '蹲点监控中'
-            : st.mode === 'snipe'
-              ? '高频抢座中'
-              : '立即预约中';
         const map = {
           idle: ['空闲', 'status-idle'],
           waiting: ['定时等待中', 'status-waiting'],
-          running: [runningLabel, 'status-running'],
+          running: ['高频抢座中', 'status-running'],
           success: ['预约成功', 'status-success'],
           failed: ['未成功', 'status-failed'],
           stopped: ['已停止', 'status-stopped'],
         };
-        const [label, cls] = map[st.status] || ['空闲', 'status-idle'];
+        let label;
+        let cls;
+        if (activeTasks.length > 1) {
+          const waitingCount = activeTasks.length - runningTasks.length;
+          label = `多任务运行中（${runningTasks.length} 运行${waitingCount ? ` / ${waitingCount} 等待` : ''}）`;
+          cls = runningTasks.length ? 'status-running' : 'status-waiting';
+        } else if (activeTasks.length === 1) {
+          const only = activeTasks[0];
+          label =
+            only.status === 'waiting'
+              ? '定时等待中'
+              : only.mode === 'watch'
+                ? '蹲点监控中'
+                : only.mode === 'snipe'
+                  ? '高频抢座中'
+                  : '立即预约中';
+          cls = only.status === 'waiting' ? 'status-waiting' : 'status-running';
+        } else {
+          [label, cls] = map[st.status] || ['空闲', 'status-idle'];
+        }
         tag.textContent = label;
         tag.className = `status-tag ${cls}`;
 
-        const busy = st.status === 'waiting' || st.status === 'running';
-        ['btnBook', 'btnSnipe', 'btnWatch'].forEach((id) => {
-          const el = document.getElementById(id);
-          if (el) el.disabled = busy;
-        });
-        ['btnStopSnipe', 'btnStopBook', 'btnStopWatch'].forEach((id) => {
-          const el = document.getElementById(id);
-          if (el) el.disabled = !busy;
+        // 每个模式独立启停：定时抢座与蹲点换座可以同时运行
+        [
+          ['snipe', 'btnSnipe', 'btnStopSnipe'],
+          ['book', 'btnBook', 'btnStopBook'],
+          ['watch', 'btnWatch', 'btnStopWatch'],
+        ].forEach(([mode, startId, stopId]) => {
+          const task = tasks[mode] || {};
+          const busy = task.status === 'waiting' || task.status === 'running';
+          const startEl = document.getElementById(startId);
+          const stopEl = document.getElementById(stopId);
+          if (startEl) startEl.disabled = busy;
+          if (stopEl) stopEl.disabled = !busy;
         });
 
-        currentTargetTs = st.status === 'waiting' ? st.target_ts : null;
-        document.getElementById('countdownSummary').textContent =
-          st.summary || '';
+        currentTargetTs = activeTasks.length ? st.target_ts : null;
+        document.getElementById('countdownSummary').textContent = st.summary || '';
         updateCountdown();
 
-        // 实时遥测面板
-        const tele = st.telemetry || {};
+        // 实时遥测面板：优先当前标签页的运行任务，否则显示任一运行中的任务
+        let picked = null;
+        if (tasks[currentMode] && tasks[currentMode].status === 'running') {
+          picked = tasks[currentMode];
+        } else if (runningTasks.length) {
+          picked = runningTasks[0];
+        } else if (tasks[currentMode] && tasks[currentMode].status !== 'idle') {
+          picked = tasks[currentMode];
+        } else if (activeTasks.length) {
+          picked = activeTasks[0];
+        }
+        const tele = (picked && picked.telemetry) || st.telemetry || {};
         const teleBox = document.getElementById('telemetryBox');
         if (
-          st.status === 'running' ||
-          ((tele.attempt_count > 0 || tele.scan_count > 0) &&
-            st.status !== 'idle')
+          picked &&
+          (picked.status === 'running' ||
+            tele.attempt_count > 0 ||
+            tele.scan_count > 0)
         ) {
           teleBox.classList.add('show');
+          const prefix = picked.mode
+            ? `[${MODE_SHORT_LABELS[picked.mode] || picked.mode}] `
+            : '';
           const targetText = tele.current_seat
-            ? `当前锁定：${(tele.current_area || '').replace('南湖分馆', '')} · ${tele.current_seat}`
-            : `正在扫描空位（第 ${tele.scan_count || 0} 轮）...`;
+            ? `${prefix}当前锁定：${(tele.current_area || '').replace('南湖分馆', '')} · ${tele.current_seat}`
+            : `${prefix}正在扫描空位（第 ${tele.scan_count || 0} 轮）...`;
           document.getElementById('teleTarget').textContent = targetText;
           document.getElementById('teleSeatTimer').textContent =
             `${Number(tele.seat_elapsed || 0).toFixed(1)}s / ${Number(tele.seat_timeout || 2).toFixed(1)}s`;
@@ -1149,18 +1227,8 @@
           teleBox.classList.remove('show');
         }
 
-        const logBox = document.getElementById('logBox');
-        if (st.logs && st.logs.length) {
-          const atBottom =
-            logBox.scrollTop + logBox.clientHeight >= logBox.scrollHeight - 28;
-          logBox.innerHTML = st.logs
-            .map(
-              (item) =>
-                `<div class="log-line log-${item.level}"><span class="log-time">[${item.time}]</span>${escapeHtml(item.msg)}</div>`
-            )
-            .join('');
-          if (atBottom) logBox.scrollTop = logBox.scrollHeight;
-        }
+        currentLogs = st.logs || [];
+        renderLogs();
       }
 
       function updateCountdown() {

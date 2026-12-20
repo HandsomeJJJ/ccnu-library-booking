@@ -1,5 +1,6 @@
 config.json
 .gui_app.log
+logs/
 __pycache__/
 *.pyc
 .DS_Store

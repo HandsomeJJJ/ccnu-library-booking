@@ -549,10 +549,17 @@
                 >
                   启动定时抢座
                 </button>
+                <label
+                  class="consecutive-toggle"
+                  title="勾选后两个账号各约一张同区域相邻连号（如 N2001 + N2002），需恰好勾选 2 个账号"
+                >
+                  <input type="checkbox" id="snipeConsecutive" />
+                  <span>约连号</span>
+                </label>
                 <button
                   class="btn btn-danger btn-lg"
                   id="btnStopSnipe"
-                  onclick="stopTask()"
+                  onclick="stopTask('snipe')"
                   disabled
                 >
                   停止
@@ -607,10 +614,17 @@
                 >
                   立即预约座位
                 </button>
+                <label
+                  class="consecutive-toggle"
+                  title="勾选后两个账号各约一张同区域相邻连号（如 N2001 + N2002），需恰好勾选 2 个账号"
+                >
+                  <input type="checkbox" id="bookConsecutive" />
+                  <span>约连号</span>
+                </label>
                 <button
                   class="btn btn-danger btn-lg"
                   id="btnStopBook"
-                  onclick="stopTask()"
+                  onclick="stopTask('book')"
                   disabled
                 >
                   停止
@@ -683,7 +697,7 @@
                 <button
                   class="btn btn-danger btn-lg"
                   id="btnStopWatch"
-                  onclick="stopTask()"
+                  onclick="stopTask('watch')"
                   disabled
                 >
                   停止
@@ -755,6 +769,15 @@
               </div>
             </div>
 
+            <div class="log-toolbar">
+              <span class="log-retention-hint">日志仅保留近 5 天</span>
+              <select id="logModeFilter" onchange="renderLogs()">
+                <option value="all">全部日志</option>
+                <option value="snipe">定时抢座</option>
+                <option value="book">立即预约</option>
+                <option value="watch">蹲点换座</option>
+              </select>
+            </div>
             <div class="log-box" id="logBox">
               <div class="log-line">
                 <span class="log-time">--:--:--</span

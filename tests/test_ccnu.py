@@ -47,6 +47,7 @@ from ccnu.core import (
 )
 from ccnu.gui.manager import BookingTaskManager
 from ccnu.gui.server import create_server
+from ccnu.gui.workers import consecutive_pair_label
 
 
 def tomorrow_str() -> str:
@@ -386,15 +387,23 @@ class ManagerTest(unittest.TestCase):
     def tearDown(self) -> None:
         self._patch.stop()
         self.manager.stop_task()
+        with self.manager._lock:
+            runtimes = list(self.manager._tasks.values())
+        for runtime in runtimes:
+            if runtime.thread is not None:
+                runtime.thread.join(timeout=3.0)
         config.CONFIG_PATH = self._orig_cfg_path
         self._tmp.cleanup()
 
     def _use(self, fake: FakeClient) -> None:
-        self.manager._login_account_with_retry = lambda *a, **k: fake  # type: ignore[method-assign]
+        self.manager.login_shared_client = lambda username, password, force_relogin=False, failed_token=None: fake
 
     def _wait(self, timeout: float = 5.0) -> dict:
-        if self.manager._task_thread is not None:
-            self.manager._task_thread.join(timeout=timeout)
+        with self.manager._lock:
+            runtimes = list(self.manager._tasks.values())
+        for runtime in runtimes:
+            if runtime.thread is not None:
+                runtime.thread.join(timeout=timeout)
         return self.manager.get_state()
 
     def test_invalid_params_and_initial_state(self) -> None:
@@ -438,7 +447,7 @@ class ManagerTest(unittest.TestCase):
         )
         state = self._wait()
         self.assertEqual(state["status"], "success")
-        self.assertEqual(self.manager.total_duration, 5000.0)
+        self.assertEqual(self.manager.get_state()["tasks"]["watch"]["telemetry"]["total_duration"], 5000.0)
         logs = "\n".join(l["msg"] for l in state["logs"])
         self.assertIn("扫描间隔 20.0s", logs)
         self.assertIn("总时长 5000s", logs)
@@ -480,8 +489,9 @@ class ManagerTest(unittest.TestCase):
             deadline = time.monotonic() + 3.0
             while fake.refresh_calls == 0 and time.monotonic() < deadline:
                 time.sleep(0.01)
+            runtime = self.manager._tasks["watch"]
             state = self.manager.stop_task()
-            self.manager._task_thread.join(timeout=2.0)
+            runtime.thread.join(timeout=2.0)
         self.assertGreaterEqual(fake.refresh_calls, 1)
         self.assertEqual(state["status"], "stopped")
         logs = "\n".join(l["msg"] for l in state["logs"])
@@ -493,11 +503,11 @@ class ManagerTest(unittest.TestCase):
         new_fake = FakeClient(free_seats=[])
         login_calls = []
 
-        def fake_login(username, password, tag, force_relogin=False):
+        def fake_login(username, password, force_relogin=False, failed_token=None):
             login_calls.append(force_relogin)
             return new_fake if force_relogin else old_fake
 
-        self.manager._login_account_with_retry = fake_login
+        self.manager.login_shared_client = fake_login
         with mock.patch("ccnu.gui.workers.SESSION_KEEPALIVE_INTERVAL", 0.02):
             self.manager.start_booking_task(
                 {"date": tomorrow_str(), "start": "08:00", "end": "22:00", "areas": ["2f-open"],
@@ -507,8 +517,9 @@ class ManagerTest(unittest.TestCase):
             deadline = time.monotonic() + 3.0
             while new_fake.refresh_calls == 0 and time.monotonic() < deadline:
                 time.sleep(0.01)
+            runtime = self.manager._tasks["watch"]
             state = self.manager.stop_task()
-            self.manager._task_thread.join(timeout=2.0)
+            runtime.thread.join(timeout=2.0)
         logs = "\n".join(l["msg"] for l in state["logs"])
         self.assertIn("定时检查发现登录会话已过期", logs)
         self.assertIn("会话已自动续期成功", logs)
@@ -518,17 +529,17 @@ class ManagerTest(unittest.TestCase):
         old_fake = FakeClient(free_seats=[])
         old_fake.refresh_error = PermissionError("会话已失效")
 
-        def fake_login(username, password, tag, force_relogin=False):
+        def fake_login(username, password, force_relogin=False, failed_token=None):
             return old_fake if not force_relogin else None
 
-        self.manager._login_account_with_retry = fake_login
+        self.manager.login_shared_client = fake_login
         with mock.patch("ccnu.gui.workers.SESSION_KEEPALIVE_INTERVAL", 0.01):
             self.manager.start_booking_task(
                 {"date": tomorrow_str(), "start": "08:00", "end": "22:00", "areas": ["2f-open"],
                  "watch_targets": ["N2001"], "dry_run": True, "total_duration": 0, "interval": 0.02},
                 is_watch=True,
             )
-            self.manager._task_thread.join(timeout=3.0)
+            self.manager._tasks["watch"].thread.join(timeout=3.0)
         state = self.manager.get_state()
         self.assertEqual(state["status"], "failed")
         self.assertIn("会话过期且重新登录失败", state["summary"])
@@ -544,11 +555,11 @@ class ManagerTest(unittest.TestCase):
         )
         with self.assertRaises(RuntimeError):
             self.manager.start_booking_task({"date": tomorrow_str(), "start": "08:00", "end": "22:00"}, is_snipe=False)
+        runtime = self.manager._tasks["book"]
         state = self.manager.stop_task()
         self.assertEqual((state["status"], state["summary"]), ("stopped", "任务已手动停止"))
-        if self.manager._task_thread is not None:
-            self.manager._task_thread.join(timeout=3.0)
-            self.assertFalse(self.manager._task_thread.is_alive())
+        runtime.thread.join(timeout=3.0)
+        self.assertFalse(runtime.thread.is_alive())
 
     def test_config_save_invalidates_client_and_prefs(self) -> None:
         self.manager._client = FakeClient()
@@ -563,6 +574,159 @@ class ManagerTest(unittest.TestCase):
         updated = self.manager.update_account_prefs("u1", ["N9"], ["N8"])
         self.assertEqual((updated["preferred_seats"], updated["excluded_seats"]), (["N9"], ["N8"]))
 
+    def test_consecutive_pair_label_rule(self) -> None:
+        self.assertEqual(consecutive_pair_label("N2001"), "N2002")
+        self.assertIsNone(consecutive_pair_label("N2002"))
+        self.assertEqual(consecutive_pair_label("N2-001"), "N2-002")
+        self.assertIsNone(consecutive_pair_label("A101B"))
+
+    def _save_two_accounts_config(self) -> None:
+        config.save_gui_config(
+            {
+                "active_username": "u1",
+                "campus": "nanhu",
+                "default_areas": ["2f-open"],
+                "accounts": [
+                    {"username": "u1", "password": "p1", "label": "主号",
+                     "enabled": True, "preferred_seats": ["N2001"], "excluded_seats": []},
+                    {"username": "u2", "password": "p2", "label": "二号",
+                     "enabled": True, "preferred_seats": [], "excluded_seats": []},
+                ],
+            },
+            self.cfg_path,
+        )
+
+    def test_consecutive_requires_exactly_two_accounts(self) -> None:
+        self._save_two_accounts_config()
+        base = {"date": tomorrow_str(), "start": "08:00", "end": "22:00",
+                "areas": ["2f-open"], "consecutive": True, "dry_run": True,
+                "total_duration": 5, "interval": 0.02}
+        for accounts in (["u1"], ["u1", "u1"]):
+            with self.assertRaises(ValueError) as ctx:
+                self.manager.start_booking_task({**base, "accounts": accounts})
+            self.assertIn("约连号", str(ctx.exception))
+
+    def test_consecutive_booking_two_accounts(self) -> None:
+        self._save_two_accounts_config()
+        seats = [{"id": "s2", "label": "N2002"}, {"id": "s1", "label": "N2001"}, {"id": "s3", "label": "N2003"}]
+        fake1 = FakeClient(free_seats=seats)
+        fake1.user_info = {"username": "u1", "fullName": "主号"}
+        fake1.token = "t1"
+        fake2 = FakeClient(free_seats=seats)
+        fake2.user_info = {"username": "u2", "fullName": "二号"}
+        fake2.token = "t2"
+        by_user = {"u1": fake1, "u2": fake2}
+        self.manager.login_shared_client = (
+            lambda username, password, force_relogin=False, failed_token=None: by_user[username]
+        )
+        base = {"date": tomorrow_str(), "start": "08:00", "end": "22:00",
+                "areas": ["2f-open"], "accounts": ["u1", "u2"], "consecutive": True,
+                "dry_run": True, "total_duration": 5, "interval": 0.02}
+
+        self.manager.start_booking_task(base)
+        state = self._wait()
+        self.assertEqual(state["tasks"]["book"]["status"], "success")
+        self.assertIn("N2001 + N2002", state["summary"])
+        logs = "\n".join(l["msg"] for l in state["logs"])
+        self.assertIn("约连号", logs)
+        self.assertIn("演练成功", logs)
+        self.assertEqual((fake1.book_calls, fake2.book_calls), ([], []))
+
+        self.manager.start_booking_task({**base, "dry_run": False})
+        state = self._wait()
+        self.assertEqual(state["tasks"]["book"]["status"], "success")
+        self.assertIn("连号", state["summary"])
+        self.assertEqual(fake1.book_calls[0][0], "s1")
+        self.assertEqual(fake2.book_calls[0][0], "s2")
+
+    def test_snipe_and_watch_run_concurrently(self) -> None:
+        fake = FakeClient(free_seats=[])
+        self._use(fake)
+        self.manager.start_booking_task(
+            {"date": tomorrow_str(), "start": "08:00", "end": "22:00", "areas": ["2f-open"],
+             "at": "00:00:00", "total_duration": 0, "interval": 0.02},
+            is_snipe=True,
+        )
+        self.manager.start_booking_task(
+            {"date": tomorrow_str(), "start": "08:00", "end": "22:00", "areas": ["2f-open"],
+             "watch_targets": ["N2001"], "dry_run": True, "total_duration": 0, "interval": 0.02},
+            is_watch=True,
+        )
+        deadline = time.monotonic() + 2.0
+        state = self.manager.get_state()
+        modes = {l.get("mode") for l in state["logs"]}
+        while not {"snipe", "watch"}.issubset(modes) and time.monotonic() < deadline:
+            time.sleep(0.01)
+            state = self.manager.get_state()
+            modes = {l.get("mode") for l in state["logs"]}
+        self.assertEqual(state["tasks"]["snipe"]["status"], "running")
+        self.assertEqual(state["tasks"]["watch"]["status"], "running")
+        self.assertTrue({"snipe", "watch"}.issubset(modes))
+
+        # 只停止蹲点，定时抢座继续运行
+        snipe_rt = self.manager._tasks["snipe"]
+        watch_rt = self.manager._tasks["watch"]
+        state = self.manager.stop_task("watch")
+        self.assertEqual(state["tasks"]["watch"]["status"], "stopped")
+        self.assertEqual(state["tasks"]["snipe"]["status"], "running")
+        watch_rt.thread.join(timeout=3.0)
+        self.assertFalse(watch_rt.thread.is_alive())
+        state = self.manager.stop_task("snipe")
+        self.assertEqual(state["tasks"]["snipe"]["status"], "stopped")
+        snipe_rt.thread.join(timeout=3.0)
+        self.assertFalse(snipe_rt.thread.is_alive())
+
+    def test_shared_login_avoids_duplicate_relogin(self) -> None:
+        created = []
+
+        class FakeAuthClient(FakeClient):
+            def __init__(self):
+                super().__init__()
+                self.token = f"tok-{len(created) + 1}"
+                created.append(self)
+
+            def login_cas(self, username, password):
+                self.user_info = {"username": username, "fullName": "测试"}
+                return self.user_info
+
+        with mock.patch("ccnu.gui.manager.CCNULibraryClient", FakeAuthClient):
+            c1 = self.manager.login_shared_client("u1", "p1")
+            c2 = self.manager.login_shared_client("u1", "p1")
+            self.assertIs(c1, c2)
+            c3 = self.manager.login_shared_client("u1", "p1", force_relogin=True, failed_token=c1.token)
+            self.assertIsNot(c1, c3)
+            c4 = self.manager.login_shared_client("u1", "p1", force_relogin=True, failed_token=c1.token)
+            self.assertIs(c3, c4)
+            self.assertEqual(len(created), 2)
+
+    def test_logs_retained_recent_five_days(self) -> None:
+        log_dir = Path(self._tmp.name) / "logs"
+        log_dir.mkdir()
+        today = dt.date.today()
+
+        def write_day(day, msg):
+            ts = dt.datetime.combine(day, dt.time(12, 0, 0)).isoformat(timespec="seconds")
+            record = {"ts": ts, "time": "12:00:00", "level": "info", "mode": "watch", "msg": msg}
+            (log_dir / f"{day.isoformat()}.log").write_text(
+                json.dumps(record, ensure_ascii=False) + "\n", encoding="utf-8"
+            )
+
+        keep_days = [today - dt.timedelta(days=i) for i in range(5)]
+        old_day = today - dt.timedelta(days=5)
+        for i, day in enumerate(keep_days):
+            write_day(day, f"keep-{i}")
+        write_day(old_day, "too-old")
+
+        manager = BookingTaskManager()
+        self.assertFalse((log_dir / f"{old_day.isoformat()}.log").exists())
+        self.assertTrue(all((log_dir / f"{d.isoformat()}.log").exists() for d in keep_days))
+        msgs = [l["msg"] for l in manager.logs]
+        self.assertIn("keep-0", msgs)
+        self.assertNotIn("too-old", msgs)
+        manager.add_log("新日志", "info", "snipe")
+        self.assertEqual(manager.logs[-1]["mode"], "snipe")
+        self.assertIn("新日志", (log_dir / f"{today.isoformat()}.log").read_text(encoding="utf-8"))
+
 
 class ServerTest(unittest.TestCase):
     def setUp(self) -> None:
@@ -571,7 +735,7 @@ class ServerTest(unittest.TestCase):
             {"id": "r1", "status": "CHECK_IN", "seatLabel": "N1001"},
             [{"id": "r2", "status": "RESERVE", "seatLabel": "N2001"}],
         )
-        self.saved, self.stopped = [], 0
+        self.saved, self.stopped = [], []
         client, manager = self.client, self
 
         class FakeManager:
@@ -587,9 +751,9 @@ class ServerTest(unittest.TestCase):
             def get_state(self):
                 return {"status": "idle", "logs": [], "telemetry": {}}
 
-            def stop_task(self):
-                manager.stopped += 1
-                return {"status": "stopped", "logs": [], "telemetry": {}}
+            def stop_task(self, mode=None):
+                manager.stopped.append(mode)
+                return {"status": "stopped", "logs": [], "telemetry": {}, "tasks": {}}
 
             def save_config(self, data):
                 manager.saved.append(data)
@@ -630,6 +794,9 @@ class ServerTest(unittest.TestCase):
         html = body.decode()
         self.assertIn("/static/styles.css", html)
         self.assertIn("/static/app.js", html)
+        self.assertIn("snipeConsecutive", html)
+        self.assertIn("bookConsecutive", html)
+        self.assertIn(">约连号</span>", html)
 
         status, ctype, _ = self._req("/static/styles.css")
         self.assertEqual((status, "text/css" in ctype), (200, True))
@@ -661,7 +828,9 @@ class ServerTest(unittest.TestCase):
         status, _, body = self._req("/api/task/state")
         self.assertEqual(json.loads(body.decode())["state"]["status"], "idle")
         status, _, body = self._req("/api/task/stop", {})
-        self.assertEqual((status, self.stopped), (200, 1))
+        self.assertEqual((status, self.stopped), (200, [None]))
+        status, _, body = self._req("/api/task/stop", {"mode": "watch"})
+        self.assertEqual((status, self.stopped), (200, [None, "watch"]))
         status, _, body = self._req("/api/config", {"campus": "main"})
         self.assertEqual((status, self.saved[-1]["campus"]), (200, "main"))
         status, _, body = self._req("/api/not-exist")
