@@ -457,6 +457,47 @@ class ManagerTest(unittest.TestCase):
         self.assertEqual([c[0] for c in fake.book_calls], ["s1"])
         self.assertEqual(len(self.notify_calls), 1)
 
+    def test_book_mode_polls_areas_without_holding_seat(self) -> None:
+        class PollingFake(FakeClient):
+            def __init__(self) -> None:
+                super().__init__(free_seats=[])
+                self.free_calls = 0
+                self.book_attempts = []
+
+            def get_free_seats(self, *args, **kwargs):
+                self.free_calls += 1
+                if self.free_calls == 1:
+                    return [{"id": "s1", "label": "N2001"}]
+                return [{"id": "s2", "label": "N2002"}]
+
+            def book_seat(self, seat_id, make_date, start_min, end_min, cap_token="capToken", timeout=None):
+                self.book_attempts.append(seat_id)
+                if seat_id == "s1":
+                    return {"status": False, "message": "系统繁忙，请稍后再试"}
+                self.book_calls.append((seat_id, make_date, start_min, end_min))
+                return {"status": True, "message": "预约成功"}
+
+        fake = PollingFake()
+        self._use(fake)
+        started = time.monotonic()
+        self.manager.start_booking_task(
+            {
+                "date": tomorrow_str(), "start": "08:00", "end": "22:00",
+                "areas": ["2f-open"], "dry_run": False,
+                "total_duration": 5, "interval": 0.02,
+            },
+            is_snipe=False,
+        )
+        state = self._wait()
+        elapsed = time.monotonic() - started
+        self.assertEqual(state["tasks"]["book"]["status"], "success")
+        self.assertEqual(fake.book_attempts, ["s1", "s2"])
+        self.assertGreaterEqual(fake.free_calls, 2)
+        self.assertLess(elapsed, 1.5)
+        logs = "\n".join(l["msg"] for l in state["logs"])
+        self.assertIn("轮询命中", logs)
+        self.assertIn("立即重新轮询所选区域", logs)
+
     def test_watch_limits_and_replacement(self) -> None:
         fake = FakeClient(free_seats=[{"id": "s1", "label": "N2001"}])
         self._use(fake)
@@ -1013,6 +1054,8 @@ class ServerTest(unittest.TestCase):
         self.assertIn("onAccountPrefsInput", js)
         self.assertIn("applyGlobalPrefsToInputs", js)
         self.assertIn("/api/global/prefs", js)
+        self.assertIn("renderResvCard", js)
+        self.assertIn("resv-action", js)
         status, _, body = self._req("/static/%2e%2e/config.json")
         self.assertEqual(status, 404)
         self.assertFalse(json.loads(body.decode())["ok"])

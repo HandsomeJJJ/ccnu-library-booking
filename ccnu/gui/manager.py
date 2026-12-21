@@ -223,6 +223,11 @@ class TaskRuntime(WatchWorkerMixin, BookingWorkerMixin):
                         f"[蹲点模式] 目标座位: {target_desc} | 一旦出现即结束当前座位并改约 | "
                         f"扫描间隔 {interval}s | 请求超时 {req_timeout}s | 总时长 {dur_label}"
                     )
+            elif self.mode == "book":
+                self.add_log(
+                    f"捡漏策略: 持续轮询所选区域，有空位立即提交（不占用单座等待） | "
+                    f"总时长 {dur_label} | 轮询间隔 {interval}s | 请求超时 {req_timeout}s"
+                )
             else:
                 self.add_log(
                     f"抗卡顿策略: 单座坚持 {seat_timeout:.1f}s 后自动换备选座 | "

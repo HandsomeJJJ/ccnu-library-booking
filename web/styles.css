@@ -1249,92 +1249,165 @@
         color: #f87171;
       }
 
-      .resv-item {
-        border: 1px solid var(--border);
-        border-radius: 11px;
-        padding: 11px 13px;
-        margin-bottom: 8px;
-        background: #f8fafc;
+      .resv-empty {
+        padding: 8px 2px 6px;
+        font-size: 12.5px;
+        color: var(--muted);
       }
 
-      .resv-item.active {
-        border-color: #a7f3d0;
+      .resv-card {
+        border: 1px solid var(--border);
+        border-left: 5px solid var(--border);
+        border-radius: 11px;
+        padding: 10px 12px;
+        margin-bottom: 8px;
+        background: #f8fafc;
+        transition: box-shadow 0.15s, transform 0.15s;
+      }
+
+      .resv-card-current {
+        box-shadow: 0 2px 10px rgba(15, 23, 42, 0.08);
+      }
+
+      .resv-card-inuse {
+        border-left-color: var(--green);
         background: var(--green-soft);
       }
 
-      .resv-head {
+      .resv-card-reserve {
+        border-left-color: var(--primary);
+        background: var(--primary-soft);
+      }
+
+      .resv-card-away {
+        border-left-color: var(--amber);
+        background: var(--amber-soft);
+      }
+
+      .resv-card-done {
+        border-left-color: #cbd5e1;
+        background: #f8fafc;
+      }
+
+      .resv-card-violation {
+        border-left-color: var(--red);
+        background: var(--red-soft);
+      }
+
+      .resv-card-unknown {
+        border-left-color: #cbd5e1;
+      }
+
+      .resv-card-current.resv-card-inuse {
+        border-color: #86efac;
+      }
+
+      .resv-card-current.resv-card-reserve {
+        border-color: #93c5fd;
+      }
+
+      .resv-card-top {
         display: flex;
-        justify-content: space-between;
         align-items: center;
+        justify-content: space-between;
         gap: 8px;
-        font-size: 13.5px;
+      }
+
+      .resv-status {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 17px;
+        font-weight: 800;
+        line-height: 1.25;
+        letter-spacing: 0.3px;
+        white-space: nowrap;
+      }
+
+      .resv-status-dot {
+        width: 9px;
+        height: 9px;
+        border-radius: 50%;
+        background: currentColor;
+        flex-shrink: 0;
+      }
+
+      .resv-status-reserve {
+        color: var(--primary);
+      }
+
+      .resv-status-inuse {
+        color: var(--green);
+      }
+
+      .resv-status-away {
+        color: var(--amber);
+      }
+
+      .resv-status-violation {
+        color: var(--red);
+      }
+
+      .resv-status-done {
+        color: #64748b;
+      }
+
+      .resv-status-unknown {
+        color: var(--muted);
+      }
+
+      .resv-now-tag {
+        font-size: 10.5px;
         font-weight: 700;
+        padding: 1px 6px;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.75);
+        border: 1px solid currentColor;
+        opacity: 0.85;
+      }
+
+      .resv-action {
+        flex-shrink: 0;
+        padding: 2px 8px;
+        font-size: 11px;
+        font-weight: 600;
+        line-height: 1.4;
+        border-radius: 6px;
+        border: 1px solid #fecaca;
+        background: rgba(255, 255, 255, 0.7);
+        color: var(--red);
+        cursor: pointer;
+        transition: all 0.15s;
+      }
+
+      .resv-action:hover {
+        background: var(--red-soft);
+        border-color: var(--red);
+      }
+
+      .resv-seat-line {
+        display: flex;
+        align-items: baseline;
+        flex-wrap: wrap;
+        gap: 6px;
+        margin-top: 6px;
+      }
+
+      .resv-seat-label {
+        font-size: 15px;
+        font-weight: 800;
+        color: var(--text);
+        letter-spacing: 0.2px;
+      }
+
+      .resv-room {
+        font-size: 12px;
+        color: var(--muted);
       }
 
       .resv-sub {
         font-size: 12px;
         color: var(--muted);
-        margin-top: 4px;
-      }
-
-      .resv-title {
-        display: inline-flex;
-        align-items: center;
-        flex-wrap: wrap;
-        gap: 6px;
-      }
-
-      .resv-right {
-        display: inline-flex;
-        align-items: center;
-        gap: 6px;
-        flex-shrink: 0;
-      }
-
-      .resv-badge {
-        display: inline-flex;
-        align-items: center;
-        padding: 1px 8px;
-        border-radius: 999px;
-        border: 1px solid transparent;
-        font-size: 11.5px;
-        font-weight: 700;
-        line-height: 1.5;
-        white-space: nowrap;
-      }
-
-      .resv-badge-reserve {
-        background: var(--primary-soft);
-        color: var(--primary);
-        border-color: #bfdbfe;
-      }
-
-      .resv-badge-inuse {
-        background: var(--green-soft);
-        color: var(--green);
-        border-color: #a7f3d0;
-      }
-
-      .resv-badge-away {
-        background: var(--amber-soft);
-        color: var(--amber);
-        border-color: #fde68a;
-      }
-
-      .resv-badge-done {
-        background: #f1f5f9;
-        color: var(--muted);
-        border-color: var(--border);
-      }
-
-      .resv-badge-violation {
-        background: var(--red-soft);
-        color: var(--red);
-        border-color: #fecaca;
-      }
-
-      .resv-badge-unknown {
-        background: #f8fafc;
-        color: var(--muted);
-        border-color: var(--border);
+        margin-top: 2px;
+        font-variant-numeric: tabular-nums;
       }

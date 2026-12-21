@@ -1020,10 +1020,6 @@
         return 'unknown';
       }
 
-      function resvStatusBadge(status) {
-        return `<span class="resv-badge resv-badge-${resvStatusTone(status)}">${escapeHtml(formatResvStatus(status))}</span>`;
-      }
-
       function isResvInUse(item) {
         if (!item) return false;
         const status = String(item.status || '').trim().toUpperCase();
@@ -1032,50 +1028,55 @@
         return !!item.isSign;
       }
 
+      function renderResvCard(item, isCurrent = false) {
+        const status = String(item.status || '').trim().toUpperCase();
+        const tone = resvStatusTone(item.status);
+        const statusLabel = formatResvStatus(item.status);
+        const canAct = isCurrent || ACTIVE_STATUSES.has(status);
+        const actionLabel = isResvInUse(item) ? '结束使用' : '取消预约';
+        const room = escapeHtml(item.roomName || item.location || '');
+        const seat = escapeHtml(item.seatLabel || '未知座位');
+        const date = escapeHtml(item.makeDateStr || '');
+        const begin = escapeHtml(item.makeBeginStr || '');
+        const end = escapeHtml(item.makeEndStr || '');
+        const timeText = begin || end ? `${begin}-${end}` : '';
+        return `
+          <div class="resv-card resv-card-${tone}${isCurrent ? ' resv-card-current' : ''}">
+            <div class="resv-card-top">
+              <div class="resv-status resv-status-${tone}">
+                <span class="resv-status-dot"></span>
+                <span>${escapeHtml(statusLabel)}</span>
+                ${isCurrent ? '<span class="resv-now-tag">当前生效</span>' : ''}
+              </div>
+              ${canAct ? `<button class="resv-action" onclick="endReservation(${encodedArg(item.id)})">${actionLabel}</button>` : ''}
+            </div>
+            <div class="resv-seat-line">
+              <span class="resv-seat-label">${seat}</span>
+              ${room ? `<span class="resv-room">${room}</span>` : ''}
+            </div>
+            <div class="resv-sub">${[date, timeText].filter(Boolean).join(' ') || '时间待定'}</div>
+          </div>
+        `;
+      }
+
       async function loadStatus() {
         const box = document.getElementById('statusContainer');
         try {
           const res = await fetch('/api/status');
           const data = await res.json();
           if (!data.ok) throw new Error(data.error);
+          const history = (data.history || []).filter(
+            (item) => !(data.current && item.id === data.current.id)
+          ).slice(0, 4);
           let html = '';
           if (data.current) {
-            const c = data.current;
-            const inUse =
-              data.current_in_use != null
-                ? !!data.current_in_use
-                : isResvInUse(c);
-            const actionLabel = inUse ? '结束使用' : '取消预约';
-            html += `
-            <div class="resv-item active">
-              <div class="resv-head">
-                <span class="resv-title">当前生效 · ${escapeHtml(c.roomName || c.location || '')} ${escapeHtml(c.seatLabel || '')} ${resvStatusBadge(c.status)}</span>
-                <button class="btn btn-sm btn-danger" onclick="endReservation(${encodedArg(c.id)})">${actionLabel}</button>
-              </div>
-              <div class="resv-sub">${escapeHtml(c.makeDateStr || '')} ${escapeHtml(c.makeBeginStr || '')}-${escapeHtml(c.makeEndStr || '')}</div>
-            </div>
-          `;
+            html += renderResvCard(data.current, true);
           } else {
-            html +=
-              '<div class="hint" style="margin-bottom:8px;">当前暂无生效中的预约</div>';
+            html += '<div class="resv-empty">当前暂无生效中的预约</div>';
           }
-          for (const item of (data.history || []).slice(0, 4)) {
-            if (data.current && item.id === data.current.id) continue;
-            const status = String(item.status || '').trim().toUpperCase();
-            const canAct = ACTIVE_STATUSES.has(status);
-            const actionLabel = isResvInUse(item) ? '结束使用' : '取消预约';
-            html += `
-            <div class="resv-item">
-              <div class="resv-head">
-                <span>${escapeHtml(item.roomName || item.location || '')} ${escapeHtml(item.seatLabel || '')}</span>
-                <span class="resv-right">
-                  ${resvStatusBadge(item.status)}
-                  ${canAct ? `<button class="btn btn-sm btn-danger" onclick="endReservation(${encodedArg(item.id)})">${actionLabel}</button>` : ''}
-                </span>
-              </div>
-              <div class="resv-sub">${escapeHtml(item.makeDateStr || '')} ${escapeHtml(item.makeBeginStr || '')}-${escapeHtml(item.makeEndStr || '')}</div>
-            </div>
-          `;
+          html += history.map((item) => renderResvCard(item, false)).join('');
+          if (!data.current && !history.length) {
+            html = '<div class="resv-empty">暂无预约记录</div>';
           }
           box.innerHTML = html;
         } catch (e) {
@@ -1182,12 +1183,15 @@
           );
           payload.same_seat = sameSeat;
         }
-        payload.seat_timeout = readNumber(
-          isSnipe ? 'seatTimeoutInput' : 'bookSeatTimeout',
-          2
-        );
+        if (isSnipe) {
+          payload.seat_timeout = readNumber('seatTimeoutInput', 2);
+        }
         payload.interval = readNumber(
-          isWatch ? 'watchIntervalInput' : 'intervalInput',
+          isWatch
+            ? 'watchIntervalInput'
+            : isSnipe
+              ? 'intervalInput'
+              : 'bookIntervalInput',
           isWatch ? 3 : 0.05
         );
         payload.req_timeout = readNumber('reqTimeoutInput', 2);
@@ -1353,12 +1357,17 @@
             ? `${prefix}当前锁定：${(tele.current_area || '').replace('南湖分馆', '')} · ${tele.current_seat}`
             : `${prefix}正在扫描空位（第 ${tele.scan_count || 0} 轮）...`;
           document.getElementById('teleTarget').textContent = targetText;
-          document.getElementById('teleSeatTimer').textContent =
-            `${Number(tele.seat_elapsed || 0).toFixed(1)}s / ${Number(tele.seat_timeout || 2).toFixed(1)}s`;
-          const pct = tele.seat_timeout
-            ? Math.min(100, (tele.seat_elapsed / tele.seat_timeout) * 100)
-            : 0;
-          document.getElementById('teleProgress').style.width = `${pct}%`;
+          if (picked.mode === 'book') {
+            document.getElementById('teleSeatTimer').textContent = '轮询所选区域';
+            document.getElementById('teleProgress').style.width = '0%';
+          } else {
+            document.getElementById('teleSeatTimer').textContent =
+              `${Number(tele.seat_elapsed || 0).toFixed(1)}s / ${Number(tele.seat_timeout || 2).toFixed(1)}s`;
+            const pct = tele.seat_timeout
+              ? Math.min(100, (tele.seat_elapsed / tele.seat_timeout) * 100)
+              : 0;
+            document.getElementById('teleProgress').style.width = `${pct}%`;
+          }
           document.getElementById('teleTotalTime').textContent =
             tele.total_duration && tele.total_duration > 0
               ? `${Math.round(tele.total_elapsed || 0)}s / ${Math.round(tele.total_duration)}s`

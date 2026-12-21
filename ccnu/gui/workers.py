@@ -257,11 +257,18 @@ class BookingWorkerMixin:
                 seat_start = time.monotonic()
                 self.seat_start_mono = seat_start
 
+            is_polling_book = self.mode == "book"
             seat_deadline = min(run_deadline, seat_start + seat_timeout)
-            self.add_log(
-                f"[{tag}] 锁定目标: [{area.name}] 座位 {seat_label}（最多坚持 {seat_timeout:.1f}s，超时自动换备选座）",
-                "info",
-            )
+            if is_polling_book:
+                self.add_log(
+                    f"[{tag}] 轮询命中: [{area.name}] 座位 {seat_label}（立即提交，不占用单座等待）",
+                    "info",
+                )
+            else:
+                self.add_log(
+                    f"[{tag}] 锁定目标: [{area.name}] 座位 {seat_label}（最多坚持 {seat_timeout:.1f}s，超时自动换备选座）",
+                    "info",
+                )
 
             if dry_run:
                 msg = (
@@ -270,6 +277,88 @@ class BookingWorkerMixin:
                 )
                 self.add_log(msg, "success")
                 return True, msg
+
+            if is_polling_book:
+                # 立即预约/捡漏：每次只提交一次，失败立即重新轮询所选区域，不锁定单座硬等
+                booked_ok = False
+                mark_tried = True
+                try:
+                    with self._lock:
+                        self.attempt_count += 1
+                        total_tries = self.attempt_count
+                    try:
+                        res = client.book_seat(
+                            seat_id, make_date, start_min, end_min, timeout=req_timeout
+                        )
+                    except PermissionError:
+                        self.add_log(f"[{tag}] 会话过期 (20003)，正在自动重新登录...", "warn")
+                        new_client = self._login_account_with_retry(
+                            username, password, tag, force_relogin=True, failed_token=client.token
+                        )
+                        if new_client is None:
+                            return False, f"[{tag}] 重新登录失败"
+                        client = new_client
+                        mark_tried = False
+                        continue
+                    except (requests.Timeout, requests.ConnectionError):
+                        with self._lock:
+                            self.switched_count += 1
+                            sw = self.switched_count
+                        self.add_log(
+                            f"  [{tag}][{seat_label}] 预约请求超时/网络繁忙 → 立即重新轮询所选区域"
+                            f"（第 {sw} 次换座）",
+                            "warn",
+                        )
+                        if not self._stop_event.is_set():
+                            self._stop_event.wait(interval)
+                        continue
+                    except Exception as exc:
+                        with self._lock:
+                            self.switched_count += 1
+                            sw = self.switched_count
+                        self.add_log(
+                            f"  [{tag}][{seat_label}] 预约接口异常: {exc} → 立即重新轮询所选区域"
+                            f"（第 {sw} 次换座）",
+                            "warn",
+                        )
+                        if not self._stop_event.is_set():
+                            self._stop_event.wait(interval)
+                        continue
+
+                    if res.get("status"):
+                        booked_ok = True
+                        msg = (
+                            f"[{tag}] 预约成功！{area.name} 座位 {seat_label} "
+                            f"({make_date} {format_minute(start_min)}-{format_minute(end_min)})"
+                            f" [共尝试 {total_tries} 次]"
+                        )
+                        self.add_log(msg, "success")
+                        return True, msg
+
+                    err_msg = str(res.get("message") or res)
+                    if any(k in err_msg for k in HARD_STOP_KEYWORDS):
+                        msg = f"[{tag}] 预约中止: {err_msg}"
+                        self.add_log(msg, "warn")
+                        return False, msg
+
+                    with self._lock:
+                        self.switched_count += 1
+                        sw = self.switched_count
+                    taken = any(k in err_msg for k in SEAT_TAKEN_KEYWORDS)
+                    self.add_log(
+                        f"  [{tag}][{seat_label}] {'已被抢占' if taken else '预约未成功'}: "
+                        f"{err_msg} → 立即重新轮询所选区域（第 {sw} 次换座）",
+                        "warn",
+                    )
+                    if not self._stop_event.is_set():
+                        self._stop_event.wait(interval)
+                    continue
+                finally:
+                    if not booked_ok:
+                        with self._lock:
+                            claimed_seat_ids.discard(seat_id)
+                        if mark_tried:
+                            tried_seat_ids.add(seat_id)
 
             seat_try = 0
             seat_taken_early = False
