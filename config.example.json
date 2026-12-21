@@ -6,11 +6,11 @@
       "username": "YOUR_STUDENT_ID",
       "password": "YOUR_CAS_PASSWORD",
       "label": "本人",
-      "enabled": true
+      "enabled": true,
+      "preferred_seats": [],
+      "excluded_seats": []
     }
   ],
   "campus": "nanhu",
-  "default_areas": ["2f-open", "2f-booth"],
-  "preferred_seats": [],
-  "excluded_seats": []
+  "default_areas": ["2f-open", "2f-booth"]
 }

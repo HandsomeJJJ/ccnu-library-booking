@@ -21,7 +21,6 @@ if TYPE_CHECKING:
 # ---------------------------------------------------------------------------
 
 BASE_API = "https://kjyy.ccnu.edu.cn/jsq"
-PORTAL_URL = "https://kjyy.ccnu.edu.cn/"
 CAS_LOGIN_URL = (
     "https://kjyy.ccnu.edu.cn/rem/static/sso/login"
     "?redirectUrl=https%3A%2F%2Fkjyy.ccnu.edu.cn%2Fjsq-v%2F"
@@ -39,7 +38,6 @@ MAIN_BUILDING_NAME = "主馆图书馆"
 
 OPEN_MINUTE = 450    # 07:30
 CLOSE_MINUTE = 1320  # 22:00
-STEP_MINUTE = 30
 # 单次预约时长上限 = 开馆 07:30 ~ 闭馆 22:00（官网实测该跨度可用）
 MAX_DURATION_MINUTE = CLOSE_MINUTE - OPEN_MINUTE  # 870 分钟 = 14.5 小时
 
