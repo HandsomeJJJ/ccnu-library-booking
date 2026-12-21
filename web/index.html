@@ -182,12 +182,12 @@
             <div class="seat-pref-box">
               <div class="field">
                 <label for="preferInput"
-                  >全局优先座位号（所有账号通用；各账号自己的优先座位更优先）</label
+                  >全局优先座位号（优先于所选区域；各账号自己的优先座位更优先）</label
                 >
                 <input
                   type="text"
                   id="preferInput"
-                  placeholder="如：N2001, N2002（账号无自己的优先座位时才用）"
+                  placeholder="如：N2001, N2002（即使所在区域未勾选也会优先尝试）"
                 />
               </div>
               <div class="field">
@@ -731,7 +731,7 @@
               <div class="func-note info" style="margin-top: 8px; line-height: 1.8">
                 💡
                 <div>• 仅处理与所选日期相同的预约；蹲「明天」不会动今天在用的座位。</div>
-                <div>• 目标座位号留空：先按各账号自己的优先座位蹲，其次全局优先座位，仍为空则按区域优先级蹲任意空位。</div>
+                <div>• 目标座位号留空：先蹲各账号自己的优先座位，其次全局优先座位（不受勾选区域限制），仍为空才按所选区域优先级蹲任意空位。</div>
                 <div>• 勾选「同座改约」：不扫描新座位，直接结束/取消当前有效预约（含今天在用），再按上方日期与时段重约同一座位。</div>
               </div>
             </div>

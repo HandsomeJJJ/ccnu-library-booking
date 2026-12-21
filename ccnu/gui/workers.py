@@ -487,6 +487,33 @@ class BookingWorkerMixin:
         matched.sort(key=lambda x: x[0])
         return [a for _, a in matched]
 
+    @staticmethod
+    def _preferred_search_scope(areas: List[AreaInfo]) -> List[AreaInfo]:
+        """优先座位号的可搜索区域：所选区域优先，再补充同校区其余区域和全馆其余区域。
+
+        这样优先座位号即使位于未勾选的区域，也会排在所有勾选区域之前被尝试。
+        """
+        scope: List[AreaInfo] = []
+        seen = set()
+        for area in areas:
+            if area.room_id not in seen:
+                scope.append(area)
+                seen.add(area.room_id)
+        campuses = []
+        for area in areas:
+            if area.campus not in campuses:
+                campuses.append(area.campus)
+        for campus in campuses:
+            for area in ALL_AREAS:
+                if area.campus == campus and area.room_id not in seen:
+                    scope.append(area)
+                    seen.add(area.room_id)
+        for area in ALL_AREAS:
+            if area.room_id not in seen:
+                scope.append(area)
+                seen.add(area.room_id)
+        return scope
+
     def _prewarm_preferred_areas(
         self,
         client: CCNULibraryClient,
@@ -497,19 +524,24 @@ class BookingWorkerMixin:
         preferred: List[str],
         req_timeout: float,
     ) -> Tuple[Optional[CCNULibraryClient], List[AreaInfo]]:
-        """开抢前预读优先座位号所在区域，供跨区域全局优先使用（不占用开抢时刻）。"""
+        """开抢前预读优先座位号所在区域，供优先座位优先于所选区域使用（不占用开抢时刻）。"""
         if not preferred:
             return client, []
+        scope = self._preferred_search_scope(areas)
         for _ in range(2):
             try:
-                matched = self._resolve_preferred_areas(client, areas, preferred, req_timeout, tag)
+                matched = self._resolve_preferred_areas(client, scope, preferred, req_timeout, tag)
                 if matched:
                     self.add_log(
-                        f"[{tag}] 优先座位号跨区域优先: " + " → ".join(a.name for a in matched),
+                        f"[{tag}] 优先座位号跨区域优先（不受勾选区域限制）: "
+                        + " → ".join(a.name for a in matched),
                         "info",
                     )
                 else:
-                    self.add_log(f"[{tag}] 未在所选区域定位到优先座位号，将按区域优先级选座", "warn")
+                    self.add_log(
+                        f"[{tag}] 未在任一区域定位到优先座位号，将按所选区域优先级选座",
+                        "warn",
+                    )
                 return client, matched
             except PermissionError:
                 client = self._login_account_with_retry(username, password, tag, force_relogin=True, failed_token=client.token)
@@ -1312,6 +1344,18 @@ class WatchWorkerMixin:
                 start_min, end_min, dry_run, req_timeout, interval,
             )
 
+        # 蹲点目标（账号优先/全局优先/手动目标座位）优先于所选区域：
+        # 先定位目标座位所在区域，即使该区域没有勾选也直接蹲它
+        watch_areas = list(areas)
+        if watch_targets:
+            client, target_areas = self._prewarm_preferred_areas(
+                client, username, password, tag, areas, watch_targets, req_timeout
+            )
+            if client is None:
+                return False, f"[{tag}] 登录失败"
+            if target_areas:
+                watch_areas = target_areas
+
         run_deadline = float("inf") if total_duration <= 0 else (time.monotonic() + total_duration)
         tried_target_ids: Set[str] = set()
         last_empty_log_mono = 0.0
@@ -1368,7 +1412,7 @@ class WatchWorkerMixin:
 
             try:
                 pick = self._find_watch_target(
-                    client, areas, make_date, start_min, end_min,
+                    client, watch_areas, make_date, start_min, end_min,
                     watch_targets, excluded, blocked, req_timeout,
                 )
             except PermissionError:

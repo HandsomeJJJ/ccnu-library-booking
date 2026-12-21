@@ -498,6 +498,74 @@ class ManagerTest(unittest.TestCase):
         self.assertIn("轮询命中", logs)
         self.assertIn("立即重新轮询所选区域", logs)
 
+    def test_preferred_seat_beats_selected_areas(self) -> None:
+        open_area = resolve_areas(["2f-open"])[0]
+        quiet_area = resolve_areas(["1f-quiet"])[0]
+        config.save_gui_config(
+            {
+                "active_username": "u1",
+                "campus": "nanhu",
+                "default_areas": ["2f-open"],
+                "accounts": [{
+                    "username": "u1", "password": "p1", "label": "主号",
+                    "enabled": True, "preferred_seats": ["自习间-5"], "excluded_seats": [],
+                }],
+            },
+            self.cfg_path,
+        )
+
+        class AreaAwareFake(FakeClient):
+            def __init__(self) -> None:
+                super().__init__()
+                self.layouts = {
+                    quiet_area.room_id: [{"id": "q5", "label": "自习间-5"}],
+                    open_area.room_id: [{"id": "o1", "label": "N2001"}],
+                }
+                self.free_by_room = {
+                    quiet_area.room_id: list(self.layouts[quiet_area.room_id]),
+                    open_area.room_id: list(self.layouts[open_area.room_id]),
+                }
+
+            def get_all_seats(self, room_id, timeout=None):
+                return list(self.layouts.get(room_id, []))
+
+            def get_free_seats(self, room_id, *args, **kwargs):
+                return list(self.free_by_room.get(room_id, []))
+
+        fake = AreaAwareFake()
+        self._use(fake)
+        base = {
+            "date": tomorrow_str(), "start": "08:00", "end": "22:00",
+            "areas": ["2f-open"], "dry_run": False, "total_duration": 5, "interval": 0.02,
+        }
+        # 优先座位在未勾选区域，也应先于所选区域尝试
+        self.manager.start_booking_task(base)
+        state = self._wait()
+        self.assertEqual(state["tasks"]["book"]["status"], "success")
+        self.assertEqual(fake.book_calls[0][0], "q5")
+        logs = "\n".join(l["msg"] for l in state["logs"])
+        self.assertIn("优先座位号跨区域优先（不受勾选区域限制）", logs)
+        self.assertIn("南湖一楼静音自习间区域", logs)
+
+        # 优先座位不可用时才回退到勾选的区域
+        fake.book_calls.clear()
+        fake.free_by_room[quiet_area.room_id] = []
+        self.manager.start_booking_task(base)
+        state = self._wait()
+        self.assertEqual(state["tasks"]["book"]["status"], "success")
+        self.assertEqual(fake.book_calls[0][0], "o1")
+
+        # 蹲点同样先蹲优先座位所在区域（即使未勾选该区域）
+        fake.book_calls.clear()
+        fake.free_by_room[quiet_area.room_id] = list(fake.layouts[quiet_area.room_id])
+        self.manager.start_booking_task(
+            {**base, "watch_targets": [], "dry_run": True}, is_watch=True
+        )
+        state = self._wait()
+        self.assertEqual(state["tasks"]["watch"]["status"], "success")
+        logs = "\n".join(l["msg"] for l in state["logs"])
+        self.assertIn("南湖一楼静音自习间区域 自习间-5", logs)
+
     def test_watch_limits_and_replacement(self) -> None:
         fake = FakeClient(free_seats=[{"id": "s1", "label": "N2001"}])
         self._use(fake)
