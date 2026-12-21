@@ -4,6 +4,7 @@
       let selectedAliases = [];
       let savedAccounts = [];
       let activeUsername = '';
+      let editingAccountIndex = null;
       let currentCampus = 'nanhu';
       let currentTargetTs = null;
       let lastStatus = 'idle';
@@ -574,7 +575,10 @@
             (a, idx) => `
         <div class="acct-manage-row">
           <span><strong>${escapeHtml(a.label || a.username)}</strong> <span style="color:var(--muted);">(${escapeHtml(a.username)})</span></span>
-          <button class="btn btn-sm btn-danger" onclick="removeAccount(${idx})">删除</button>
+          <span class="row" style="gap: 6px; margin: 0;">
+            <button class="btn btn-sm" onclick="editAccount(${idx})">编辑</button>
+            <button class="btn btn-sm btn-danger" onclick="removeAccount(${idx})">删除</button>
+          </span>
         </div>
       `
           )
@@ -700,6 +704,45 @@
         document.getElementById('newAccLabel').focus();
       }
 
+      function resetEditAccountForm() {
+        editingAccountIndex = null;
+        const labelEl = document.getElementById('newAccLabel');
+        const userEl = document.getElementById('newAccUser');
+        const passEl = document.getElementById('newAccPass');
+        if (labelEl) labelEl.value = '';
+        if (userEl) userEl.value = '';
+        if (passEl) passEl.value = '';
+        const btn = document.getElementById('addAccountBtn');
+        const cancelBtn = document.getElementById('cancelEditAccountBtn');
+        if (btn) btn.textContent = '+ 添加 / 更新账户';
+        if (cancelBtn) cancelBtn.style.display = 'none';
+      }
+
+      function cancelEditAccount() {
+        resetEditAccountForm();
+        showToast('已取消编辑');
+      }
+
+      function editAccount(idx) {
+        const acc = savedAccounts[idx];
+        if (!acc) return;
+        editingAccountIndex = idx;
+        const details = document.getElementById('accountDetails');
+        if (details) details.open = true;
+        const labelEl = document.getElementById('newAccLabel');
+        const userEl = document.getElementById('newAccUser');
+        const passEl = document.getElementById('newAccPass');
+        labelEl.value = acc.label || '';
+        userEl.value = acc.username || '';
+        passEl.value = acc.password || '';
+        const btn = document.getElementById('addAccountBtn');
+        const cancelBtn = document.getElementById('cancelEditAccountBtn');
+        if (btn) btn.textContent = '保存修改';
+        if (cancelBtn) cancelBtn.style.display = '';
+        if (details) details.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        labelEl.focus();
+      }
+
       function collectPendingAccountFromInputs(requireBoth = false) {
         const labelEl = document.getElementById('newAccLabel');
         const userEl = document.getElementById('newAccUser');
@@ -707,8 +750,10 @@
         const label = labelEl.value.trim();
         const username = userEl.value.trim();
         const password = passEl.value;
+        const editing =
+          editingAccountIndex !== null ? savedAccounts[editingAccountIndex] : null;
         if (!username && !password) {
-          if (requireBoth) {
+          if (requireBoth || editing) {
             showToast('请填写学号和密码');
             return false;
           }
@@ -717,6 +762,25 @@
         if (!username || !password) {
           showToast('请同时填写学号和密码');
           return false;
+        }
+        if (editing) {
+          const oldUsername = editing.username;
+          const duplicate = savedAccounts.find(
+            (a, i) => i !== editingAccountIndex && a.username === username
+          );
+          if (duplicate) {
+            showToast('该学号已存在，请直接编辑对应账户');
+            return false;
+          }
+          editing.username = username;
+          editing.password = password;
+          editing.label = label || username;
+          if (activeUsername && activeUsername === oldUsername) {
+            activeUsername = username;
+          }
+          resetEditAccountForm();
+          renderAccountLists();
+          return true;
         }
         const existing = savedAccounts.find((a) => a.username === username);
         if (existing) {
@@ -746,6 +810,13 @@
       }
 
       async function removeAccount(idx) {
+        if (editingAccountIndex !== null) {
+          if (editingAccountIndex === idx) {
+            resetEditAccountForm();
+          } else if (editingAccountIndex > idx) {
+            editingAccountIndex -= 1;
+          }
+        }
         savedAccounts.splice(idx, 1);
         renderAccountLists();
         await saveConfig(false);
@@ -973,7 +1044,11 @@
 
       async function startTask(mode) {
         mode = mode || 'snipe';
-        if (!selectedAliases.length) {
+        const isSnipe = mode === 'snipe';
+        const isWatch = mode === 'watch';
+        const sameSeatEl = document.getElementById('watchSameSeat');
+        const sameSeat = isWatch && !!(sameSeatEl && sameSeatEl.checked);
+        if (!selectedAliases.length && !sameSeat) {
           showToast('请至少选择一个图书馆区域');
           return;
         }
@@ -984,8 +1059,6 @@
           showToast('请至少勾选 1 个参战账户');
           return;
         }
-        const isSnipe = mode === 'snipe';
-        const isWatch = mode === 'watch';
         const durId = isSnipe
           ? 'totalDurationInput'
           : isWatch
@@ -1037,6 +1110,7 @@
           payload.watch_targets = splitSeatCodes(
             document.getElementById('watchTargetInput').value
           );
+          payload.same_seat = sameSeat;
         }
         payload.seat_timeout = readNumber(
           isSnipe ? 'seatTimeoutInput' : 'bookSeatTimeout',

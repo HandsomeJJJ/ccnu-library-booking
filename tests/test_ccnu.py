@@ -639,6 +639,66 @@ class ManagerTest(unittest.TestCase):
         self.assertEqual(fake1.book_calls[0][0], "s1")
         self.assertEqual(fake2.book_calls[0][0], "s2")
 
+    def test_same_seat_rebook_ends_and_rebooks_same_seat(self) -> None:
+        today = dt.date.today().isoformat()
+        cur = {"id": "r1", "status": "CHECK_IN", "seatLabel": "N2001", "makeDateStr": today}
+        fake = FakeClient(
+            free_seats=[{"id": "s9", "label": "N2001"}],
+            reservations=(cur, []),
+        )
+        self._use(fake)
+        params = {
+            "date": tomorrow_str(), "start": "08:00", "end": "22:00",
+            "areas": ["2f-open"], "same_seat": True, "dry_run": False,
+            "total_duration": 5, "interval": 0.02,
+        }
+        self.manager.start_booking_task(params, is_watch=True)
+        state = self._wait()
+        self.assertEqual(state["tasks"]["watch"]["status"], "success")
+        self.assertIn("同座改约成功", state["summary"])
+        self.assertEqual(fake.stop_calls, 1)
+        self.assertEqual(fake.cancel_calls, [])
+        self.assertEqual(fake.book_calls[0][0], "s9")
+        self.assertEqual(fake.book_calls[0][1], tomorrow_str())
+        logs = "\n".join(l["msg"] for l in state["logs"])
+        self.assertIn("同座改约", logs)
+
+        # 未开始的预约应走取消预约，再重约同一座位
+        fake2 = FakeClient(
+            free_seats=[{"id": "s8", "label": "N2001"}],
+            reservations=({}, [{"id": "r2", "status": "RESERVE", "seatLabel": "N2001",
+                                "makeDateStr": tomorrow_str()}]),
+        )
+        self._use(fake2)
+        self.manager.start_booking_task(params, is_watch=True)
+        state = self._wait()
+        self.assertEqual(state["tasks"]["watch"]["status"], "success")
+        self.assertEqual((fake2.stop_calls, fake2.cancel_calls), (0, ["r2"]))
+        self.assertEqual(fake2.book_calls[0][0], "s8")
+
+    def test_same_seat_dry_run_and_missing_reservation(self) -> None:
+        fake = FakeClient(
+            free_seats=[{"id": "s9", "label": "N2001"}],
+            reservations=({"id": "r1", "status": "CHECK_IN", "seatLabel": "N2001",
+                           "makeDateStr": tomorrow_str()}, []),
+        )
+        self._use(fake)
+        base = {"date": tomorrow_str(), "start": "08:00", "end": "22:00",
+                "areas": ["2f-open"], "same_seat": True, "dry_run": True,
+                "total_duration": 5, "interval": 0.02}
+        self.manager.start_booking_task(base, is_watch=True)
+        state = self._wait()
+        self.assertEqual(state["tasks"]["watch"]["status"], "success")
+        self.assertIn("演练成功", state["summary"])
+        self.assertEqual((fake.stop_calls, fake.cancel_calls, fake.book_calls), (0, [], []))
+
+        fake2 = FakeClient(free_seats=[], reservations=(None, []))
+        self._use(fake2)
+        self.manager.start_booking_task({**base, "dry_run": False}, is_watch=True)
+        state = self._wait()
+        self.assertEqual(state["tasks"]["watch"]["status"], "failed")
+        self.assertIn("未找到当前有效预约", state["summary"])
+
     def test_snipe_and_watch_run_concurrently(self) -> None:
         fake = FakeClient(free_seats=[])
         self._use(fake)
@@ -797,11 +857,17 @@ class ServerTest(unittest.TestCase):
         self.assertIn("snipeConsecutive", html)
         self.assertIn("bookConsecutive", html)
         self.assertIn(">约连号</span>", html)
+        self.assertIn("watchSameSeat", html)
+        self.assertIn(">同座改约</span>", html)
+        self.assertIn("cancelEditAccountBtn", html)
 
         status, ctype, _ = self._req("/static/styles.css")
         self.assertEqual((status, "text/css" in ctype), (200, True))
         status, ctype, body = self._req("/static/app.js")
-        self.assertEqual((status, "javascript" in ctype, "endReservation" in body.decode()), (200, True, True))
+        js = body.decode()
+        self.assertEqual((status, "javascript" in ctype, "endReservation" in js), (200, True, True))
+        self.assertIn("editAccount(", js)
+        self.assertIn("same_seat", js)
         status, _, body = self._req("/static/%2e%2e/config.json")
         self.assertEqual(status, 404)
         self.assertFalse(json.loads(body.decode())["ok"])

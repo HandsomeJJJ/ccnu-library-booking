@@ -62,11 +62,13 @@ class TaskRuntime(WatchWorkerMixin, BookingWorkerMixin):
         seat_timeout: float,
         total_duration: float,
         consecutive: bool = False,
+        same_seat: bool = False,
     ) -> None:
         self.manager = manager
         self.mode = mode
         self.dry_run = dry_run
         self.consecutive = consecutive
+        self.same_seat = same_seat
         self._lock = threading.RLock()
         self._stop_event = threading.Event()
         self.thread: Optional[threading.Thread] = None
@@ -193,11 +195,18 @@ class TaskRuntime(WatchWorkerMixin, BookingWorkerMixin):
                 self.add_log("[连号模式] 已勾选「约连号」：两个账号各约一张同区域相邻连号（如 N2001 + N2002）")
             dur_label = "持续扫描（直至成功或手动停止）" if total_duration <= 0 else f"{total_duration:.0f}s"
             if self.mode == "watch":
-                target_desc = "、".join(watch_targets) if watch_targets else "所选区域任意空位"
-                self.add_log(
-                    f"[蹲点模式] 目标座位: {target_desc} | 一旦出现即结束当前座位并改约 | "
-                    f"扫描间隔 {interval}s | 请求超时 {req_timeout}s | 总时长 {dur_label}"
-                )
+                if self.same_seat:
+                    self.add_log(
+                        "[同座改约] 已勾选「同座改约」：先结束当前有效预约，再按新设置时间 "
+                        f"{make_date} {format_minute(start_min)}-{format_minute(end_min)} "
+                        "重约同一座位（不扫描其他座位）"
+                    )
+                else:
+                    target_desc = "、".join(watch_targets) if watch_targets else "所选区域任意空位"
+                    self.add_log(
+                        f"[蹲点模式] 目标座位: {target_desc} | 一旦出现即结束当前座位并改约 | "
+                        f"扫描间隔 {interval}s | 请求超时 {req_timeout}s | 总时长 {dur_label}"
+                    )
             else:
                 self.add_log(
                     f"抗卡顿策略: 单座坚持 {seat_timeout:.1f}s 后自动换备选座 | "
@@ -272,6 +281,7 @@ class TaskRuntime(WatchWorkerMixin, BookingWorkerMixin):
                         req_timeout=req_timeout,
                         dry_run=dry_run,
                         claimed_seat_ids=claimed_seat_ids,
+                        same_seat=self.same_seat,
                     )
                 else:
                     ok, msg = self._run_single_account(
@@ -700,6 +710,7 @@ class BookingTaskManager:
             excluded = clean_seat_codes(raw_exclude)
             dry_run = bool(params.get("dry_run", False))
             consecutive = bool(params.get("consecutive", False)) and not is_watch
+            same_seat = bool(params.get("same_seat", False)) and is_watch
 
             # 解析本次要抢座的账户列表
             saved_by_user = {a["username"]: a for a in cfg.get("accounts", [])}
@@ -746,7 +757,9 @@ class BookingTaskManager:
             if is_snipe:
                 target_dt = parse_at_time(params.get("at", "18:00:00"))
 
-            runtime = TaskRuntime(self, mode, dry_run, seat_timeout, total_duration, consecutive)
+            runtime = TaskRuntime(
+                self, mode, dry_run, seat_timeout, total_duration, consecutive, same_seat
+            )
             runtime.status = "waiting" if (target_dt and target_dt > dt.datetime.now()) else "running"
             runtime.target_ts = target_dt.timestamp() if target_dt else None
             acct_desc = "、".join(a.get("label") or a["username"] for a in selected_accounts)
@@ -755,7 +768,9 @@ class BookingTaskManager:
                 f"{format_minute(start_min)}-{format_minute(end_min)} | "
                 + " -> ".join(a.name for a in areas)
             )
-            if is_watch and watch_targets:
+            if is_watch and same_seat:
+                runtime.summary += " | 同座改约"
+            elif is_watch and watch_targets:
                 runtime.summary += f" | 蹲目标: {', '.join(watch_targets)}"
             if consecutive:
                 runtime.summary += " | 约连号"

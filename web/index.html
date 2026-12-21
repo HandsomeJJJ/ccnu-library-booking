@@ -382,9 +382,23 @@
               class="row"
               style="justify-content: space-between; margin-bottom: 10px"
             >
-              <button class="btn btn-sm" onclick="addOrUpdateAccount()">
-                + 添加 / 更新账户
-              </button>
+              <span class="row" style="gap: 8px">
+                <button
+                  class="btn btn-sm"
+                  id="addAccountBtn"
+                  onclick="addOrUpdateAccount()"
+                >
+                  + 添加 / 更新账户
+                </button>
+                <button
+                  class="btn btn-sm"
+                  id="cancelEditAccountBtn"
+                  style="display: none"
+                  onclick="cancelEditAccount()"
+                >
+                  取消编辑
+                </button>
+              </span>
               <button class="btn btn-sm btn-primary" onclick="saveConfig()">
                 保存全部配置
               </button>
@@ -694,6 +708,13 @@
                 >
                   启动蹲点换座
                 </button>
+                <label
+                  class="consecutive-toggle"
+                  title="勾选后不扫描其他座位：先结束当前有效预约，再按上方新设置的日期与时段重约同一座位"
+                >
+                  <input type="checkbox" id="watchSameSeat" />
+                  <span>同座改约</span>
+                </label>
                 <button
                   class="btn btn-danger btn-lg"
                   id="btnStopWatch"
@@ -711,6 +732,8 @@
                 💡
                 只处理与所选日期相同的已有预约：例如蹲「明天」只会取消/结束明天的预约，不会动今天在用的座位。
                 目标座位号留空时会按上方「优先座位号」蹲点，仍为空才按区域优先级蹲任意空位。
+                <br />
+                勾选「同座改约」后不扫描新座位：会先结束/取消你当前有效的预约（包括今天在用的座位），再按上方新设置的日期与时段重约同一座位。
               </div>
             </div>
           </div>

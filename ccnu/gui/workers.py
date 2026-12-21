@@ -12,6 +12,8 @@ import requests
 
 from ..client import CCNULibraryClient
 from ..core import (
+    ACTIVE_RESERVATION_STATUSES,
+    ALL_AREAS,
     AreaInfo,
     HARD_STOP_KEYWORDS,
     SEAT_TAKEN_KEYWORDS,
@@ -919,6 +921,244 @@ class WatchWorkerMixin:
                     return area, candidates[0]
         return None
 
+    @staticmethod
+    def _pick_reservation_for_same_seat(
+        cur_raw: Any, last_res: Any, make_date: str
+    ) -> Optional[Dict[str, Any]]:
+        """优先匹配目标日期预约；若没有，则回退到当前正在使用/最近的有效预约。"""
+        found = find_reservation_for_date(cur_raw, last_res, make_date)
+        if found is not None:
+            return found
+
+        def _active(item: Any) -> bool:
+            if not isinstance(item, dict) or not item.get("id"):
+                return False
+            status = str(item.get("status") or "").strip().upper()
+            return status in ACTIVE_RESERVATION_STATUSES
+
+        if _active(cur_raw):
+            return cur_raw
+        if isinstance(last_res, list):
+            for item in last_res:
+                if _active(item):
+                    return item
+        return None
+
+    def _rebook_same_seat_account(
+        self,
+        client: CCNULibraryClient,
+        username: str,
+        password: str,
+        tag: str,
+        areas: List[AreaInfo],
+        make_date: str,
+        start_min: int,
+        end_min: int,
+        dry_run: bool,
+        req_timeout: float,
+        interval: float,
+    ) -> Tuple[bool, str]:
+        """同座改约：先结束当前有效预约，再按新设置的时间重约同一座位。"""
+        last_check = time.monotonic()
+        for _ in range(2):
+            client, last_check = self._keep_session_fresh(
+                client, username, password, tag, last_check
+            )
+            if client is None:
+                return False, f"[{tag}] 会话过期且重新登录失败"
+            try:
+                if client.check_captcha_required(timeout=req_timeout):
+                    msg = f"[{tag}] 系统要求滑块验证码（高峰期风控），请在浏览器中手动完成验证。"
+                    self.add_log(msg, "warn")
+                    return False, msg
+                break
+            except PermissionError:
+                new_client = self._login_account_with_retry(
+                    username, password, tag, force_relogin=True, failed_token=client.token
+                )
+                if new_client is None:
+                    return False, f"[{tag}] 重新登录失败"
+                client = new_client
+            except Exception as exc:
+                self.add_log(f"[{tag}] 检查风控状态超时/繁忙（继续处理）: {exc}", "warn")
+                break
+
+        try:
+            cur_raw, last_res = client.get_current_reservations()
+        except PermissionError:
+            new_client = self._login_account_with_retry(
+                username, password, tag, force_relogin=True, failed_token=client.token
+            )
+            if new_client is None:
+                return False, f"[{tag}] 重新登录失败"
+            client = new_client
+            try:
+                cur_raw, last_res = client.get_current_reservations()
+            except Exception as exc:
+                return False, f"[{tag}] 查询当前预约失败: {exc}"
+        except Exception as exc:
+            return False, f"[{tag}] 查询当前预约失败: {exc}"
+
+        cur = self._pick_reservation_for_same_seat(cur_raw, last_res, make_date)
+        if cur is None:
+            return False, f"[{tag}] 未找到当前有效预约，无法同座改约。"
+        seat_label = str(cur.get("seatLabel") or "").strip()
+        if not seat_label:
+            return False, f"[{tag}] 当前预约缺少座位号，无法同座改约。"
+        in_use = is_reservation_in_use(cur)
+        end_action = "结束当前座位使用" if in_use else "取消现有预约"
+        time_desc = f"{make_date} {format_minute(start_min)}-{format_minute(end_min)}"
+        self.add_log(
+            f"[{tag}] 同座改约：{end_action} {seat_label}，并按新时间 {time_desc} 重约同一座位。",
+            "info",
+        )
+        if dry_run:
+            msg = f"[{tag}] [演练成功] 将{end_action} {seat_label}，并按 {time_desc} 重新预约同一座位。"
+            self.add_log(msg, "success")
+            return True, msg
+
+        # 1) 结束当前占用（使用中走「结束使用」，未开始走「取消预约」）
+        for attempt in range(3):
+            try:
+                end_res = end_current_reservation(client, cur)
+                if not end_res.get("status"):
+                    err_msg = str(end_res.get("message") or end_res)
+                    return False, f"[{tag}] {end_action}失败: {err_msg}，未重约。"
+                break
+            except PermissionError:
+                self.add_log(f"[{tag}] {end_action}时会话过期 (20003)，正在自动重新登录...", "warn")
+                new_client = self._login_account_with_retry(
+                    username, password, tag, force_relogin=True, failed_token=client.token
+                )
+                if new_client is None:
+                    return False, f"[{tag}] 重新登录失败"
+                client = new_client
+                try:
+                    cur_raw, last_res = client.get_current_reservations()
+                    cur2 = self._pick_reservation_for_same_seat(cur_raw, last_res, make_date)
+                except Exception as exc:
+                    return False, f"[{tag}] 重新查询预约失败: {exc}"
+                if cur2 is None:
+                    break
+                cur = cur2
+                if attempt == 2:
+                    return False, f"[{tag}] {end_action}时多次会话过期，已停止。"
+            except Exception as exc:
+                return False, f"[{tag}] {end_action}异常: {exc}，未重约。"
+
+        done_word = "当前座位使用已结束" if in_use else "现有预约已取消"
+        self.add_log(f"[{tag}] {done_word}（{seat_label}），正在按新时间重约同一座位...", "success")
+
+        # 2) 在新时段查找同一座位（优先所选区域，找不到再查全部区域）
+        target_label_up = seat_label.upper()
+        search_areas: List[AreaInfo] = list(areas)
+        seen_rooms = {a.room_id for a in search_areas}
+        for area in ALL_AREAS:
+            if area.room_id not in seen_rooms:
+                search_areas.append(area)
+                seen_rooms.add(area.room_id)
+
+        seat: Optional[Dict[str, Any]] = None
+        located_area: Optional[AreaInfo] = None
+        for area in search_areas:
+            if self._stop_event.is_set():
+                return False, f"[{tag}] 同座改约已停止"
+            try:
+                free_seats = client.get_free_seats(
+                    area.room_id, make_date, start_min, end_min, timeout=req_timeout
+                )
+            except PermissionError:
+                new_client = self._login_account_with_retry(
+                    username, password, tag, force_relogin=True, failed_token=client.token
+                )
+                if new_client is None:
+                    return False, f"[{tag}] 重新登录失败"
+                client = new_client
+                continue
+            except Exception as exc:
+                self.add_log(f"[{tag}] 查询 [{area.name}] 空位失败: {exc}", "warn")
+                continue
+            for candidate in free_seats:
+                if str(candidate.get("label", "")).strip().upper() == target_label_up:
+                    seat = candidate
+                    located_area = area
+                    break
+            if seat is not None:
+                break
+
+        if seat is None or located_area is None:
+            msg = (
+                f"[{tag}] 原座位 {seat_label} 已结束，但新时段 {time_desc} 未找到该座位空位"
+                "（可能被占用或该时段不可预约）。"
+            )
+            self.add_log(msg, "warn")
+            return False, msg
+
+        seat_id = str(seat["id"])
+        with self._lock:
+            self.current_area = located_area.name
+            self.current_seat = f"{tag}:{seat_label}"
+            self.seat_start_mono = time.monotonic()
+
+        # 3) 立即预约同一座位（保留短暂重试窗口）
+        book_deadline = time.monotonic() + max(2.0, min(req_timeout * 3, 6.0))
+        booked = False
+        book_err = ""
+        seat_try = 0
+        while not self._stop_event.is_set() and time.monotonic() < book_deadline:
+            seat_try += 1
+            with self._lock:
+                self.attempt_count += 1
+            try:
+                res = client.book_seat(
+                    seat_id, make_date, start_min, end_min,
+                    timeout=max(0.3, min(req_timeout, 2.0)),
+                )
+                if res.get("status"):
+                    booked = True
+                    break
+                book_err = str(res.get("message") or res)
+                if any(k in book_err for k in SEAT_TAKEN_KEYWORDS):
+                    self.add_log(f"[{tag}] 同一座位 {seat_label} 新时段被他人抢先: {book_err}", "warn")
+                    break
+                if "已有预约" in book_err:
+                    if seat_try <= 3:
+                        self.add_log(f"[{tag}] 服务端仍提示已有预约（可能缓存），重试中...", "info")
+                        self._stop_event.wait(min(interval, 0.3))
+                        continue
+                    break
+                if any(k in book_err for k in HARD_STOP_KEYWORDS):
+                    self.add_log(f"[{tag}] 预约中止: {book_err}", "warn")
+                    break
+            except PermissionError:
+                new_client = self._login_account_with_retry(
+                    username, password, tag, force_relogin=True, failed_token=client.token
+                )
+                if new_client is None:
+                    book_err = "会话过期且重新登录失败"
+                    break
+                client = new_client
+                continue
+            except Exception as exc:
+                book_err = str(exc)
+            self._stop_event.wait(min(interval, 0.3))
+
+        if booked:
+            with self._lock:
+                self.switched_count += 1
+            msg = (
+                f"[{tag}] ✅ 同座改约成功！{located_area.name} 座位 {seat_label}"
+                f"（{time_desc}）[第 {seat_try} 次提交]"
+            )
+            self.add_log(msg, "success")
+            return True, msg
+        msg = (
+            f"[{tag}] 同座改约失败：原座位 {seat_label} 已结束，"
+            f"重约新时段失败（{book_err or '未知原因'}）。"
+        )
+        self.add_log(msg, "warn")
+        return False, msg
+
     def _run_watch_single_account(
         self,
         account: Dict[str, Any],
@@ -933,6 +1173,7 @@ class WatchWorkerMixin:
         req_timeout: float,
         dry_run: bool,
         claimed_seat_ids: Set[str],
+        same_seat: bool = False,
     ) -> Tuple[bool, str]:
         """蹲点换座：持续扫描目标座位，一旦出现即结束当前座位（使用中结束使用，未开始取消预约）并改约。"""
         username = account["username"]
@@ -950,6 +1191,12 @@ class WatchWorkerMixin:
             self.target_ts = None
             if self.run_start_mono is None:
                 self.run_start_mono = time.monotonic()
+
+        if same_seat:
+            return self._rebook_same_seat_account(
+                client, username, password, tag, areas, make_date,
+                start_min, end_min, dry_run, req_timeout, interval,
+            )
 
         run_deadline = float("inf") if total_duration <= 0 else (time.monotonic() + total_duration)
         tried_target_ids: Set[str] = set()
