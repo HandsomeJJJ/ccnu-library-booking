@@ -182,17 +182,17 @@
             <div class="seat-pref-box">
               <div class="field">
                 <label for="preferInput"
-                  >优先 / 备选座位号（逗号隔开，留空自动选）</label
+                  >全局优先座位号（所有账号通用；各账号自己的优先座位更优先）</label
                 >
                 <input
                   type="text"
                   id="preferInput"
-                  placeholder="如：N2001, N2002（超 2s 自动换）"
+                  placeholder="如：N2001, N2002（账号无自己的优先座位时才用）"
                 />
               </div>
               <div class="field">
                 <label for="excludeInput" style="color: var(--red)"
-                  >排除座位号（逗号隔开，任何情况都不选）</label
+                  >全局排除座位号（所有账号通用，任何情况都不选）</label
                 >
                 <input
                   type="text"
@@ -201,7 +201,7 @@
                 />
               </div>
               <div class="hint" id="prefsSaveHint" style="margin: 0">
-                优先 / 排除座位号自动保存到当前账号
+                全局座位偏好自动保存；每个账号自己的「优先」座位排在全局优先之前，可在下方「参战账户」勾选后分别设置
               </div>
             </div>
 
@@ -308,7 +308,7 @@
                   flex-wrap: wrap;
                 "
               >
-                <span>点击任意座位号即可加入上方对应列表：</span>
+                <span>点击任意座位号即可加入上方全局列表：</span>
                 <span
                   style="display: inline-flex; gap: 10px; align-items: center"
                 >
@@ -328,7 +328,7 @@
                       value="prefer"
                       checked
                     />
-                    加入优先座位
+                    加入全局优先
                   </label>
                   <label
                     style="
@@ -342,7 +342,7 @@
                     "
                   >
                     <input type="radio" name="seatPickTarget" value="exclude" />
-                    加入排除座位
+                    加入全局排除
                   </label>
                 </span>
               </div>
@@ -404,8 +404,8 @@
               </button>
             </div>
             <div class="hint" style="margin: 0">
-              会同步保存所有账户、默认校区、所选区域到 config.json；优先 /
-              排除座位号自动保存到当前账号名下
+              会同步保存所有账户、默认校区、所选区域到 config.json；每个账号自己的优先 /
+              排除座位号与全局座位偏好都会分别自动保存
             </div>
           </details>
         </section>
@@ -731,7 +731,7 @@
               <div class="func-note info" style="margin-top: 8px; line-height: 1.8">
                 💡
                 <div>• 仅处理与所选日期相同的预约；蹲「明天」不会动今天在用的座位。</div>
-                <div>• 目标座位号留空：先按「优先座位号」蹲，仍为空则按区域优先级蹲任意空位。</div>
+                <div>• 目标座位号留空：先按各账号自己的优先座位蹲，其次全局优先座位，仍为空则按区域优先级蹲任意空位。</div>
                 <div>• 勾选「同座改约」：不扫描新座位，直接结束/取消当前有效预约（含今天在用），再按上方日期与时段重约同一座位。</div>
               </div>
             </div>

@@ -18,6 +18,7 @@ from ..config import (
     load_gui_config,
     save_gui_config,
     update_account_prefs as config_update_account_prefs,
+    update_global_prefs as config_update_global_prefs,
 )
 from ..core import (
     AreaInfo,
@@ -188,9 +189,20 @@ class TaskRuntime(WatchWorkerMixin, BookingWorkerMixin):
             )
             self.add_log("区域优先级: " + " → ".join(a.name for a in areas))
             if preferred:
-                self.add_log("优先座位号: " + ", ".join(preferred))
+                self.add_log("全局优先座位号（低于各账号自己的优先座位）: " + ", ".join(preferred))
             if excluded:
-                self.add_log("排除座位号(永不选): " + ", ".join(excluded))
+                self.add_log("全局排除座位号(永不选): " + ", ".join(excluded))
+            for acc in selected_accounts:
+                tag = acc.get("label") or acc["username"]
+                ap = acc.get("preferred_seats") or []
+                ae = acc.get("excluded_seats") or []
+                if ap or ae:
+                    parts = []
+                    if ap:
+                        parts.append("优先 " + ", ".join(ap))
+                    if ae:
+                        parts.append("排除 " + ", ".join(ae))
+                    self.add_log(f"[{tag}] 座位偏好: " + " | ".join(parts))
             if self.consecutive:
                 self.add_log("[连号模式] 已勾选「约连号」：两个账号各约一张同区域相邻连号（如 N2001 + N2002）")
             dur_label = "持续扫描（直至成功或手动停止）" if total_duration <= 0 else f"{total_duration:.0f}s"
@@ -202,7 +214,11 @@ class TaskRuntime(WatchWorkerMixin, BookingWorkerMixin):
                         "重约同一座位（不扫描其他座位）"
                     )
                 else:
-                    target_desc = "、".join(watch_targets) if watch_targets else "所选区域任意空位"
+                    target_desc = (
+                        "、".join(watch_targets)
+                        if watch_targets
+                        else "各账号优先座位（无则所选区域任意空位）"
+                    )
                     self.add_log(
                         f"[蹲点模式] 目标座位: {target_desc} | 一旦出现即结束当前座位并改约 | "
                         f"扫描间隔 {interval}s | 请求超时 {req_timeout}s | 总时长 {dur_label}"
@@ -239,14 +255,30 @@ class TaskRuntime(WatchWorkerMixin, BookingWorkerMixin):
             if self.consecutive:
                 if self._stop_event.is_set():
                     return
+                # 连号：先合并两个账号自己的优先座位，再追加全局优先；排除取并集
+                pair_preferred: List[str] = []
+                pair_excluded: List[str] = []
+                for acc in selected_accounts:
+                    for code in acc.get("own_preferred_seats", acc.get("preferred_seats", [])):
+                        if code not in pair_preferred:
+                            pair_preferred.append(code)
+                    for code in acc.get("own_excluded_seats", acc.get("excluded_seats", [])):
+                        if code not in pair_excluded:
+                            pair_excluded.append(code)
+                for code in preferred:
+                    if code not in pair_preferred:
+                        pair_preferred.append(code)
+                for code in excluded:
+                    if code not in pair_excluded:
+                        pair_excluded.append(code)
                 ok, msg = self._run_consecutive_accounts(
                     selected_accounts,
                     areas,
                     make_date,
                     start_min,
                     end_min,
-                    preferred,
-                    excluded,
+                    pair_preferred,
+                    pair_excluded,
                     seat_timeout,
                     total_duration,
                     interval,
@@ -267,15 +299,18 @@ class TaskRuntime(WatchWorkerMixin, BookingWorkerMixin):
 
             def _account_entry(acc: Dict[str, Any]) -> None:
                 uname = acc["username"]
+                acc_preferred = acc.get("preferred_seats", preferred)
+                acc_excluded = acc.get("excluded_seats", excluded)
                 if self.mode == "watch":
+                    acc_targets = watch_targets if watch_targets else acc_preferred
                     ok, msg = self._run_watch_single_account(
                         account=acc,
                         areas=areas,
                         make_date=make_date,
                         start_min=start_min,
                         end_min=end_min,
-                        watch_targets=watch_targets,
-                        excluded=excluded,
+                        watch_targets=acc_targets,
+                        excluded=acc_excluded,
                         total_duration=total_duration,
                         interval=interval,
                         req_timeout=req_timeout,
@@ -290,8 +325,8 @@ class TaskRuntime(WatchWorkerMixin, BookingWorkerMixin):
                         make_date=make_date,
                         start_min=start_min,
                         end_min=end_min,
-                        preferred=preferred,
-                        excluded=excluded,
+                        preferred=acc_preferred,
+                        excluded=acc_excluded,
                         seat_timeout=seat_timeout,
                         total_duration=total_duration,
                         interval=interval,
@@ -471,6 +506,14 @@ class BookingTaskManager:
     ) -> Dict[str, Any]:
         """保存指定账号的优选/排除座位号（自动保存用，不影响当前登录及其他字段）。"""
         return config_update_account_prefs(username, preferred_seats, excluded_seats)
+
+    def update_global_prefs(
+        self,
+        preferred_seats: Any,
+        excluded_seats: Any,
+    ) -> Dict[str, Any]:
+        """保存全局优先/排除座位号（各账号自己的优先座位始终排在其前面）。"""
+        return config_update_global_prefs(preferred_seats, excluded_seats)
 
     def login_shared_client(
         self,
@@ -691,23 +734,16 @@ class BookingTaskManager:
                 (a for a in cfg.get("accounts", []) if a["username"] == cfg.get("username")),
                 None,
             )
+            # 全局优先/排除座位号：对所有账号生效，但优先级低于各账号自己的优先座位
             if params.get("prefer") is not None:
                 preferred = clean_seat_codes(params.get("prefer"))
-            elif active_acc is not None:
-                preferred = list(active_acc.get("preferred_seats", []))
             else:
-                preferred = clean_seat_codes(cfg.get("preferred_seats"))
-            # 蹲点目标座位：优先使用专门的 watch_targets，否则回退到 prefer
+                preferred = clean_seat_codes(cfg.get("global_preferred_seats"))
             watch_targets = clean_seat_codes(params.get("watch_targets"))
-            if not watch_targets:
-                watch_targets = list(preferred)
-            raw_exclude = params.get("exclude")
-            if raw_exclude is None:
-                if active_acc is not None:
-                    raw_exclude = active_acc.get("excluded_seats", [])
-                else:
-                    raw_exclude = cfg.get("excluded_seats", [])
-            excluded = clean_seat_codes(raw_exclude)
+            if params.get("exclude") is not None:
+                excluded = clean_seat_codes(params.get("exclude"))
+            else:
+                excluded = clean_seat_codes(cfg.get("global_excluded_seats"))
             dry_run = bool(params.get("dry_run", False))
             consecutive = bool(params.get("consecutive", False)) and not is_watch
             same_seat = bool(params.get("same_seat", False)) and is_watch
@@ -716,6 +752,37 @@ class BookingTaskManager:
             saved_by_user = {a["username"]: a for a in cfg.get("accounts", [])}
             req_accounts = params.get("accounts")
             selected_accounts: List[Dict[str, Any]] = []
+
+            def _merge_codes(first: List[str], second: List[str]) -> List[str]:
+                out = list(first)
+                for code in second:
+                    if code not in out:
+                        out.append(code)
+                return out
+
+            def _resolve_account_own_prefs(item: Any, saved_acc: Dict[str, Any]) -> Tuple[List[str], List[str]]:
+                if isinstance(item, dict):
+                    if "preferred_seats" in item:
+                        own_pref = clean_seat_codes(item.get("preferred_seats"))
+                    else:
+                        own_pref = clean_seat_codes(saved_acc.get("preferred_seats", []))
+                    if "excluded_seats" in item:
+                        own_excl = clean_seat_codes(item.get("excluded_seats"))
+                    else:
+                        own_excl = clean_seat_codes(saved_acc.get("excluded_seats", []))
+                else:
+                    own_pref = clean_seat_codes(saved_acc.get("preferred_seats", []))
+                    own_excl = clean_seat_codes(saved_acc.get("excluded_seats", []))
+                return own_pref, own_excl
+
+            def _apply_account_prefs(entry: Dict[str, Any], item: Any, saved_acc: Dict[str, Any]) -> None:
+                own_pref, own_excl = _resolve_account_own_prefs(item, saved_acc)
+                entry["own_preferred_seats"] = own_pref
+                entry["own_excluded_seats"] = own_excl
+                # 关键优先级：账号自己的优先座位在前，全局优先座位仅作兜底；排除座位取并集
+                entry["preferred_seats"] = _merge_codes(own_pref, preferred)
+                entry["excluded_seats"] = _merge_codes(own_excl, excluded)
+
             if req_accounts is not None:
                 for item in req_accounts:
                     if isinstance(item, dict):
@@ -723,19 +790,32 @@ class BookingTaskManager:
                         pwd = str(item.get("password", "")) or (saved_by_user.get(uname, {}).get("password", ""))
                         lbl = str(item.get("label", "")).strip() or (saved_by_user.get(uname, {}).get("label", uname))
                         if uname and pwd:
-                            selected_accounts.append({"username": uname, "password": pwd, "label": lbl})
+                            entry = {"username": uname, "password": pwd, "label": lbl}
+                            _apply_account_prefs(entry, item, saved_by_user.get(uname, {}))
+                            selected_accounts.append(entry)
                     else:
                         uname = str(item).strip()
                         if uname in saved_by_user and saved_by_user[uname].get("password"):
-                            selected_accounts.append(saved_by_user[uname])
+                            entry = dict(saved_by_user[uname])
+                            _apply_account_prefs(entry, item, saved_by_user[uname])
+                            selected_accounts.append(entry)
                 if not selected_accounts:
                     raise ValueError("请至少勾选 1 个已配置学号和密码的账户")
             else:
-                selected_accounts = [a for a in cfg.get("accounts", []) if a.get("enabled", True) and a.get("password")]
+                selected_accounts = [
+                    dict(a) for a in cfg.get("accounts", [])
+                    if a.get("enabled", True) and a.get("password")
+                ]
                 if not selected_accounts and cfg.get("username") and cfg.get("password"):
-                    selected_accounts = [{"username": cfg["username"], "password": cfg["password"], "label": cfg["username"]}]
+                    selected_accounts = [{
+                        "username": cfg["username"],
+                        "password": cfg["password"],
+                        "label": cfg["username"],
+                    }]
                 if not selected_accounts:
                     raise ValueError("请先在左侧「账号与默认偏好设置」中添加并勾选至少 1 个账户")
+                for entry in selected_accounts:
+                    _apply_account_prefs(entry, entry, entry)
 
             if consecutive:
                 distinct_users = {a["username"] for a in selected_accounts}
@@ -772,6 +852,8 @@ class BookingTaskManager:
                 runtime.summary += " | 同座改约"
             elif is_watch and watch_targets:
                 runtime.summary += f" | 蹲目标: {', '.join(watch_targets)}"
+            elif is_watch and any(a.get("preferred_seats") for a in selected_accounts):
+                runtime.summary += " | 各账号优先座位"
             if consecutive:
                 runtime.summary += " | 约连号"
 

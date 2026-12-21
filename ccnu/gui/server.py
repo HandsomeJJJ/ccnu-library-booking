@@ -265,6 +265,14 @@ class GuiRequestHandler(BaseHTTPRequestHandler):
                 self._send_json({"ok": True, "config": saved})
                 return
 
+            if path == "/api/global/prefs":
+                saved = self.manager.update_global_prefs(
+                    body.get("preferred_seats", []),
+                    body.get("excluded_seats", []),
+                )
+                self._send_json({"ok": True, "config": saved})
+                return
+
             if path == "/api/task/book":
                 state = self.manager.start_booking_task(body, is_snipe=False)
                 self._send_json({"ok": True, "state": state})

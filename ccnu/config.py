@@ -166,6 +166,8 @@ def load_gui_config(path: Optional[Path] = None) -> Dict[str, Any]:
         "default_areas": cfg.get("default_areas", ["2f-open", "2f-booth"]),
         "preferred_seats": preferred_seats,
         "excluded_seats": excluded_seats,
+        "global_preferred_seats": clean_seat_codes(cfg.get("global_preferred_seats")),
+        "global_excluded_seats": clean_seat_codes(cfg.get("global_excluded_seats")),
         "campus": cfg.get("campus", "nanhu"),
     }
 
@@ -217,6 +219,12 @@ def save_gui_config(data: Dict[str, Any], path: Optional[Path] = None) -> Dict[s
         preferred_seats = clean_seat_codes(data.get("preferred_seats", cur["preferred_seats"]))
         excluded_seats = clean_seat_codes(data.get("excluded_seats", cur["excluded_seats"]))
 
+    global_preferred = clean_seat_codes(
+        data.get("global_preferred_seats", cur.get("global_preferred_seats", []))
+    )
+    global_excluded = clean_seat_codes(
+        data.get("global_excluded_seats", cur.get("global_excluded_seats", []))
+    )
     new_cfg = {
         "username": username,
         "password": password,
@@ -224,6 +232,8 @@ def save_gui_config(data: Dict[str, Any], path: Optional[Path] = None) -> Dict[s
         "default_areas": list(data.get("default_areas", cur["default_areas"])),
         "preferred_seats": preferred_seats,
         "excluded_seats": excluded_seats,
+        "global_preferred_seats": global_preferred,
+        "global_excluded_seats": global_excluded,
         "campus": campus,
     }
     write_config(new_cfg, path)
@@ -255,11 +265,28 @@ def update_account_prefs(
         "default_areas": list(cfg.get("default_areas", [])),
         "preferred_seats": list(cfg.get("preferred_seats", [])),
         "excluded_seats": list(cfg.get("excluded_seats", [])),
+        "global_preferred_seats": list(cfg.get("global_preferred_seats", [])),
+        "global_excluded_seats": list(cfg.get("global_excluded_seats", [])),
         "campus": cfg.get("campus", "nanhu"),
     }
     if uname == new_cfg["username"]:
         new_cfg["preferred_seats"] = list(target["preferred_seats"])
         new_cfg["excluded_seats"] = list(target["excluded_seats"])
+    write_config(new_cfg, path)
+    return new_cfg
+
+
+def update_global_prefs(
+    preferred_seats: Any,
+    excluded_seats: Any,
+    path: Optional[Path] = None,
+) -> Dict[str, Any]:
+    """保存全局优先/排除座位号（所有账号通用，优先级低于各账号自己的优先座位）。"""
+    cfg = load_gui_config(path)
+    new_cfg = dict(cfg)
+    new_cfg["accounts"] = [dict(a) for a in cfg.get("accounts", [])]
+    new_cfg["global_preferred_seats"] = clean_seat_codes(preferred_seats)
+    new_cfg["global_excluded_seats"] = clean_seat_codes(excluded_seats)
     write_config(new_cfg, path)
     return new_cfg
 

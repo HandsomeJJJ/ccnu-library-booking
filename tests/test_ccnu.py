@@ -306,6 +306,21 @@ class ConfigTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             config.update_account_prefs("missing", [], [], path=self.path)
 
+        g = config.update_global_prefs(["N1"], ["N2"], path=self.path)
+        self.assertEqual((g["global_preferred_seats"], g["global_excluded_seats"]), (["N1"], ["N2"]))
+        self.assertEqual(g["preferred_seats"], ["A8"])
+        g2 = config.save_gui_config(
+            {
+                "accounts": g["accounts"],
+                "active_username": "u2",
+                "global_preferred_seats": ["N3"],
+                "global_excluded_seats": ["N4"],
+            },
+            self.path,
+        )
+        self.assertEqual((g2["global_preferred_seats"], g2["global_excluded_seats"]), (["N3"], ["N4"]))
+        self.assertEqual(config.load_gui_config(self.path)["global_preferred_seats"], ["N3"])
+
         acc = config.activate_account("u2", path=self.path)
         self.assertEqual(acc["label"], "二号")
         self.assertEqual(config.load_gui_config(self.path)["password"], "p2")
@@ -644,6 +659,125 @@ class ManagerTest(unittest.TestCase):
         self.assertEqual(fake1.book_calls[0][0], "s1")
         self.assertEqual(fake2.book_calls[0][0], "s2")
 
+    def test_multi_account_per_account_seat_prefs(self) -> None:
+        config.save_gui_config(
+            {
+                "active_username": "u1",
+                "campus": "nanhu",
+                "default_areas": ["2f-open"],
+                "accounts": [
+                    {"username": "u1", "password": "p1", "label": "主号",
+                     "enabled": True, "preferred_seats": ["N2001"], "excluded_seats": ["N2003"]},
+                    {"username": "u2", "password": "p2", "label": "二号",
+                     "enabled": True, "preferred_seats": ["N2003"], "excluded_seats": ["N2001"]},
+                ],
+            },
+            self.cfg_path,
+        )
+        seats = [
+            {"id": "s1", "label": "N2001"},
+            {"id": "s2", "label": "N2002"},
+            {"id": "s3", "label": "N2003"},
+        ]
+        fake1 = FakeClient(free_seats=seats)
+        fake1.user_info = {"username": "u1", "fullName": "主号"}
+        fake1.token = "t1"
+        fake2 = FakeClient(free_seats=seats)
+        fake2.user_info = {"username": "u2", "fullName": "二号"}
+        fake2.token = "t2"
+        by_user = {"u1": fake1, "u2": fake2}
+        self.manager.login_shared_client = (
+            lambda username, password, force_relogin=False, failed_token=None: by_user[username]
+        )
+        base = {
+            "date": tomorrow_str(), "start": "08:00", "end": "22:00",
+            "areas": ["2f-open"], "accounts": ["u1", "u2"],
+            "dry_run": False, "total_duration": 5, "interval": 0.02,
+        }
+        self.manager.start_booking_task(base)
+        state = self._wait()
+        self.assertEqual(state["tasks"]["book"]["status"], "success")
+        self.assertEqual(fake1.book_calls[0][0], "s1")
+        self.assertEqual(fake2.book_calls[0][0], "s3")
+        logs = "\n".join(l["msg"] for l in state["logs"])
+        self.assertIn("[主号] 座位偏好: 优先 N2001 | 排除 N2003", logs)
+        self.assertIn("[二号] 座位偏好: 优先 N2003 | 排除 N2001", logs)
+
+        # 请求中携带的每个账号偏好优先于已保存配置
+        fake1.book_calls.clear()
+        fake2.book_calls.clear()
+        self.manager.start_booking_task(
+            {
+                **base,
+                "accounts": [
+                    {"username": "u1", "preferred_seats": ["N2002"], "excluded_seats": ["N2001"]},
+                    {"username": "u2", "preferred_seats": ["N2003"], "excluded_seats": ["N2001", "N2002"]},
+                ],
+            }
+        )
+        state = self._wait()
+        self.assertEqual(state["tasks"]["book"]["status"], "success")
+        self.assertEqual(fake1.book_calls[0][0], "s2")
+        self.assertEqual(fake2.book_calls[0][0], "s3")
+
+        # 账号自己的优先座位必须高于全局优先；账号未设置自己的优先时才回退全局
+        fake1.book_calls.clear()
+        fake2.book_calls.clear()
+        self.manager.start_booking_task(
+            {
+                **base,
+                "prefer": ["N2001"],
+                "accounts": [
+                    {"username": "u1", "preferred_seats": ["N2002"], "excluded_seats": []},
+                    {"username": "u2", "preferred_seats": [], "excluded_seats": []},
+                ],
+            }
+        )
+        state = self._wait()
+        self.assertEqual(state["tasks"]["book"]["status"], "success")
+        self.assertEqual(fake1.book_calls[0][0], "s2")
+        self.assertEqual(fake2.book_calls[0][0], "s1")
+        logs = "\n".join(l["msg"] for l in state["logs"])
+        self.assertIn("全局优先座位号（低于各账号自己的优先座位）: N2001", logs)
+        self.assertIn("[主号] 座位偏好: 优先 N2002, N2001", logs)
+        self.assertIn("[二号] 座位偏好: 优先 N2001", logs)
+
+    def test_watch_uses_each_account_preferred_seat(self) -> None:
+        self._save_two_accounts_config()
+        seats = [
+            {"id": "s1", "label": "N2001"},
+            {"id": "s2", "label": "N2002"},
+            {"id": "s3", "label": "N2003"},
+        ]
+        fake1 = FakeClient(free_seats=seats)
+        fake1.user_info = {"username": "u1", "fullName": "主号"}
+        fake1.token = "t1"
+        fake2 = FakeClient(free_seats=seats)
+        fake2.user_info = {"username": "u2", "fullName": "二号"}
+        fake2.token = "t2"
+        by_user = {"u1": fake1, "u2": fake2}
+        self.manager.login_shared_client = (
+            lambda username, password, force_relogin=False, failed_token=None: by_user[username]
+        )
+        self.manager.start_booking_task(
+            {
+                "date": tomorrow_str(), "start": "08:00", "end": "22:00",
+                "areas": ["2f-open"],
+                "prefer": ["N2001"],
+                "accounts": [
+                    {"username": "u1", "preferred_seats": ["N2002"], "excluded_seats": []},
+                    {"username": "u2", "preferred_seats": ["N2003"], "excluded_seats": []},
+                ],
+                "dry_run": True, "total_duration": 5, "interval": 0.02,
+            },
+            is_watch=True,
+        )
+        state = self._wait()
+        self.assertEqual(state["tasks"]["watch"]["status"], "success")
+        logs = "\n".join(l["msg"] for l in state["logs"])
+        self.assertIn("[主号] [演练成功] 检测到目标座位 南湖分馆二楼开敞座位区 N2002", logs)
+        self.assertIn("[二号] [演练成功] 检测到目标座位 南湖分馆二楼开敞座位区 N2003", logs)
+
     def test_same_seat_rebook_ends_and_rebooks_same_seat(self) -> None:
         today = dt.date.today().isoformat()
         cur = {"id": "r1", "status": "CHECK_IN", "seatLabel": "N2001", "makeDateStr": today}
@@ -865,6 +999,8 @@ class ServerTest(unittest.TestCase):
         self.assertIn("watchSameSeat", html)
         self.assertIn(">同座改约</span>", html)
         self.assertIn("cancelEditAccountBtn", html)
+        self.assertIn("全局优先座位号", html)
+        self.assertIn("各账号自己的优先座位更优先", html)
 
         status, ctype, _ = self._req("/static/styles.css")
         self.assertEqual((status, "text/css" in ctype), (200, True))
@@ -873,6 +1009,10 @@ class ServerTest(unittest.TestCase):
         self.assertEqual((status, "javascript" in ctype, "endReservation" in js), (200, True, True))
         self.assertIn("editAccount(", js)
         self.assertIn("same_seat", js)
+        self.assertIn("acct-pref-panel", js)
+        self.assertIn("onAccountPrefsInput", js)
+        self.assertIn("applyGlobalPrefsToInputs", js)
+        self.assertIn("/api/global/prefs", js)
         status, _, body = self._req("/static/%2e%2e/config.json")
         self.assertEqual(status, 404)
         self.assertFalse(json.loads(body.decode())["ok"])

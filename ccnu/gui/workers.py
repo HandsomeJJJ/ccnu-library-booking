@@ -885,13 +885,23 @@ class WatchWorkerMixin:
         blocked_ids: Set[str],
         req_timeout: float,
     ) -> Optional[Tuple[AreaInfo, Dict[str, Any]]]:
-        """蹲点扫描：按区域优先级寻找目标座位。
+        """蹲点扫描：寻找目标座位。
 
-        - 若指定 watch_targets（座位号），只命中这些座位；
-        - 未指定时，命中各区域任一空闲座位（按优先级，等同蹲任意更好的位置）。
+        - 若指定 watch_targets（座位号），严格按座位号顺序跨区域命中：
+          账号自己的优先座位排在全局优先之前，区域顺序仅作同座号去重兜底；
+        - 未指定时，按区域优先级返回第一个空闲座位。
         """
-        target_set = {str(t).strip().upper() for t in watch_targets if str(t).strip()}
-        for area in areas:
+        target_order: List[str] = []
+        for t in watch_targets:
+            code = str(t).strip().upper()
+            if code and code not in target_order:
+                target_order.append(code)
+
+        area_cache: Dict[str, Optional[Dict[str, Any]]] = {}
+
+        def _load_area(area: AreaInfo) -> Optional[Dict[str, Any]]:
+            if area.room_id in area_cache:
+                return area_cache[area.room_id]
             if self._stop_event.is_set():
                 return None
             try:
@@ -902,23 +912,38 @@ class WatchWorkerMixin:
                 raise
             except Exception as exc:
                 self.add_log(f"  蹲点刷新 [{area.name}] 空位超时/繁忙: {exc}", "warn")
-                continue
-
+                area_cache[area.room_id] = None
+                return None
             free_seats = filter_excluded_seats(free_seats, excluded)
-            if target_set:
-                by_label = {
-                    str(s.get("label", "")).strip().upper(): s
-                    for s in free_seats
-                    if str(s.get("id")) not in blocked_ids
-                }
-                for label in target_set:
-                    hit = by_label.get(label)
+            usable = [s for s in free_seats if str(s.get("id")) not in blocked_ids]
+            data = {
+                "usable": usable,
+                "by_label": {
+                    str(s.get("label", "")).strip().upper(): s for s in usable
+                },
+            }
+            area_cache[area.room_id] = data
+            return data
+
+        if target_order:
+            for label in target_order:
+                for area in areas:
+                    if self._stop_event.is_set():
+                        return None
+                    data = _load_area(area)
+                    if data is None:
+                        continue
+                    hit = data["by_label"].get(label)
                     if hit is not None:
                         return area, hit
-            else:
-                candidates = [s for s in free_seats if str(s.get("id")) not in blocked_ids]
-                if candidates:
-                    return area, candidates[0]
+            return None
+
+        for area in areas:
+            if self._stop_event.is_set():
+                return None
+            data = _load_area(area)
+            if data is not None and data["usable"]:
+                return area, data["usable"][0]
         return None
 
     @staticmethod

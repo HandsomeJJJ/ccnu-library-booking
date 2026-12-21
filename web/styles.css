@@ -879,8 +879,13 @@
       }
       .acct-check-list {
         display: flex;
-        flex-wrap: wrap;
+        flex-direction: column;
         gap: 8px;
+      }
+      .acct-check-item {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
       }
       .acct-pill {
         display: inline-flex;
@@ -894,11 +899,54 @@
         font-weight: 600;
         cursor: pointer;
         transition: all 0.15s;
+        align-self: flex-start;
       }
       .acct-pill.checked {
         border-color: var(--primary);
         background: var(--primary-soft);
         color: var(--primary);
+      }
+      .acct-pref-panel {
+        margin-left: 2px;
+        padding: 8px 10px 7px;
+        border-left: 3px solid var(--primary);
+        border-radius: 0 8px 8px 0;
+        background: #fff;
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+      .acct-pref-row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      .acct-pref-row label {
+        width: 34px;
+        flex-shrink: 0;
+        margin: 0;
+        font-size: 12px;
+        font-weight: 700;
+        color: var(--muted);
+      }
+      .acct-pref-input {
+        flex: 1;
+        min-width: 0;
+        padding: 5px 8px;
+        font-size: 12px;
+        border: 1px solid var(--border);
+        border-radius: 7px;
+        background: #f8fafc;
+      }
+      .acct-pref-input:focus {
+        outline: none;
+        border-color: var(--primary);
+        background: #fff;
+      }
+      .acct-pref-hint {
+        font-size: 11px;
+        color: var(--muted);
+        line-height: 1.2;
       }
       .acct-manage-list {
         display: flex;

@@ -472,16 +472,64 @@
         return savedAccounts.find((a) => a.username === username) || null;
       }
 
-      function applyAccountPrefsToInputs(acc) {
+      function applyGlobalPrefsToInputs(cfg) {
         const pref =
-          acc && Array.isArray(acc.preferred_seats) ? acc.preferred_seats : [];
+          cfg && Array.isArray(cfg.global_preferred_seats)
+            ? cfg.global_preferred_seats
+            : [];
         const excl =
-          acc && Array.isArray(acc.excluded_seats) ? acc.excluded_seats : [];
+          cfg && Array.isArray(cfg.global_excluded_seats)
+            ? cfg.global_excluded_seats
+            : [];
         document.getElementById('preferInput').value = pref.join(', ');
         document.getElementById('excludeInput').value = excl.join(', ');
       }
 
       let prefsSaveTimer = null;
+      const accountPrefsTimers = {};
+
+      function setAccountPrefsHint(username, text) {
+        document.querySelectorAll('.acct-pref-hint').forEach((el) => {
+          if (el.dataset.username === username) el.textContent = text;
+        });
+      }
+
+      function onAccountPrefsInput(idx, field, value) {
+        const acc = savedAccounts[idx];
+        if (!acc) return;
+        const list = splitSeatCodes(value);
+        acc[field] = list.slice();
+        setAccountPrefsHint(acc.username, '保存中...');
+        scheduleAccountPrefsSave(acc.username);
+      }
+
+      function scheduleAccountPrefsSave(username) {
+        if (accountPrefsTimers[username]) {
+          clearTimeout(accountPrefsTimers[username]);
+        }
+        accountPrefsTimers[username] = setTimeout(async () => {
+          delete accountPrefsTimers[username];
+          const acc = findSavedAccount(username);
+          if (!acc) return;
+          try {
+            const res = await fetch('/api/account/prefs', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                username: acc.username,
+                preferred_seats: acc.preferred_seats || [],
+                excluded_seats: acc.excluded_seats || [],
+              }),
+            });
+            const data = await res.json();
+            if (!data.ok) throw new Error(data.error || '保存失败');
+            setAccountPrefsHint(acc.username, '已自动保存');
+          } catch (e) {
+            setAccountPrefsHint(acc.username, '保存失败');
+            showToast('该账号座位偏好保存失败: ' + e.message);
+          }
+        }, 600);
+      }
 
       function schedulePrefsAutoSave() {
         clearTimeout(prefsSaveTimer);
@@ -490,38 +538,28 @@
 
       async function autoSaveAccountPrefs() {
         const hint = document.getElementById('prefsSaveHint');
-        if (!activeUsername) {
-          if (hint) hint.textContent = '暂无账号，添加账号后将自动保存座位偏好';
-          return;
-        }
-        const acc = findSavedAccount(activeUsername);
-        if (!acc) return;
         const preferred = splitSeatCodes(
           document.getElementById('preferInput').value
         );
         const excluded = splitSeatCodes(
           document.getElementById('excludeInput').value
         );
-        acc.preferred_seats = preferred.slice();
-        acc.excluded_seats = excluded.slice();
         if (hint) hint.textContent = '保存中...';
         try {
-          const res = await fetch('/api/account/prefs', {
+          const res = await fetch('/api/global/prefs', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
-              username: activeUsername,
               preferred_seats: preferred,
               excluded_seats: excluded,
             }),
           });
           const data = await res.json();
           if (!data.ok) throw new Error(data.error || '保存失败');
-          if (hint)
-            hint.textContent = `已自动保存到账号：${acc.label || acc.username}`;
+          if (hint) hint.textContent = '全局座位偏好已自动保存';
         } catch (e) {
-          if (hint) hint.textContent = '自动保存失败';
-          showToast('座位偏好自动保存失败: ' + e.message);
+          if (hint) hint.textContent = '全局座位偏好保存失败';
+          showToast('全局座位偏好自动保存失败: ' + e.message);
         }
       }
 
@@ -535,7 +573,7 @@
           if (!list.includes(label)) list.push(label);
           input.value = list.join(', ');
           schedulePrefsAutoSave();
-          showToast(`已加入排除座位（永不选）：${label}`);
+          showToast(`已加入全局排除座位（所有账号永不选）：${label}`);
           return;
         }
         addPreferredSeat(label);
@@ -547,7 +585,7 @@
         if (!list.includes(label)) list.push(label);
         input.value = list.join(', ');
         schedulePrefsAutoSave();
-        showToast(`已加入优先/备选座位：${label}`);
+        showToast(`已加入全局优先/备选座位：${label}`);
       }
 
       function renderAccountLists() {
@@ -561,14 +599,54 @@
           return;
         }
         checkBox.innerHTML = savedAccounts
-          .map(
-            (a, idx) => `
-        <label class="acct-pill ${a.enabled ? 'checked' : ''}">
-          <input type="checkbox" ${a.enabled ? 'checked' : ''} onchange="toggleAccountEnabled(${idx}, this.checked)" />
-          <span>${escapeHtml(a.label && a.label !== a.username ? `${a.label} (${a.username})` : a.username)}</span>
-        </label>
-      `
-          )
+          .map((a, idx) => {
+            const display =
+              a.label && a.label !== a.username
+                ? `${a.label} (${a.username})`
+                : a.username;
+            const prefVal = (a.preferred_seats || []).join(', ');
+            const exclVal = (a.excluded_seats || []).join(', ');
+            const prefPanel = a.enabled
+              ? `
+            <div class="acct-pref-panel">
+              <div class="acct-pref-row">
+                <label>优先</label>
+                <input
+                  type="text"
+                  class="acct-pref-input"
+                  data-username="${escapeHtml(a.username)}"
+                  data-field="preferred_seats"
+                  value="${escapeHtml(prefVal)}"
+                  placeholder="如 N2001, N2002（优先于全局）"
+                  oninput="onAccountPrefsInput(${idx}, 'preferred_seats', this.value)"
+                />
+              </div>
+              <div class="acct-pref-row">
+                <label style="color: var(--red)">排除</label>
+                <input
+                  type="text"
+                  class="acct-pref-input"
+                  data-username="${escapeHtml(a.username)}"
+                  data-field="excluded_seats"
+                  value="${escapeHtml(exclVal)}"
+                  placeholder="如 N2003, N2004（永不选）"
+                  oninput="onAccountPrefsInput(${idx}, 'excluded_seats', this.value)"
+                />
+              </div>
+              <div class="acct-pref-hint" data-username="${escapeHtml(a.username)}">自动保存到该账户</div>
+            </div>
+          `
+              : '';
+            return `
+        <div class="acct-check-item ${a.enabled ? 'checked' : ''}">
+          <label class="acct-pill ${a.enabled ? 'checked' : ''}">
+            <input type="checkbox" ${a.enabled ? 'checked' : ''} onchange="toggleAccountEnabled(${idx}, this.checked)" />
+            <span>${escapeHtml(display)}</span>
+          </label>
+          ${prefPanel}
+        </div>
+      `;
+          })
           .join('');
         manageBox.innerHTML = savedAccounts
           .map(
@@ -637,7 +715,7 @@
 
       async function switchActiveAccount(username) {
         closeAccountMenu();
-        // 切换前先把当前账号尚未落盘的座位偏好保存掉
+        // 切换前先把尚未落盘的全局座位偏好保存掉
         if (prefsSaveTimer) {
           clearTimeout(prefsSaveTimer);
           prefsSaveTimer = null;
@@ -657,22 +735,6 @@
           activeUsername = data.active_username || username;
           const u = data.user || {};
           badge.textContent = `${u.fullName || u.label || ''} (${u.username || username}) ▾`;
-          const acc = findSavedAccount(activeUsername);
-          if (acc) {
-            if (Array.isArray(u.preferred_seats))
-              acc.preferred_seats = u.preferred_seats.slice();
-            if (Array.isArray(u.excluded_seats))
-              acc.excluded_seats = u.excluded_seats.slice();
-            applyAccountPrefsToInputs(acc);
-          } else {
-            applyAccountPrefsToInputs({
-              preferred_seats: u.preferred_seats,
-              excluded_seats: u.excluded_seats,
-            });
-          }
-          const hint = document.getElementById('prefsSaveHint');
-          if (hint)
-            hint.textContent = `已自动保存到账号：${(acc && (acc.label || acc.username)) || activeUsername}`;
           renderAccountMenu();
           showToast(`已切换当前账户：${u.fullName || u.label || username}`);
           await refreshAll();
@@ -835,22 +897,10 @@
           cfg.username ||
           (savedAccounts[0] ? savedAccounts[0].username : '');
         renderAccountLists();
-        const activeAcc =
-          savedAccounts.find((a) => a.username === activeUsername) ||
-          savedAccounts[0];
-        if (activeAcc) {
-          applyAccountPrefsToInputs(activeAcc);
-        } else {
-          applyAccountPrefsToInputs({
-            preferred_seats: cfg.preferred_seats || [],
-            excluded_seats: cfg.excluded_seats || [],
-          });
-        }
+        applyGlobalPrefsToInputs(cfg);
         const prefsHint = document.getElementById('prefsSaveHint');
         if (prefsHint) {
-          prefsHint.textContent = activeAcc
-            ? `优先 / 排除座位号自动保存到当前账号：${activeAcc.label || activeAcc.username}`
-            : '优先 / 排除座位号自动保存到当前账号';
+          prefsHint.textContent = '全局座位偏好自动保存；各账号自己的优先座位始终优先于这里';
         }
         selectedAliases = (
           cfg.default_areas || ['2f-open', '2f-booth']
@@ -868,11 +918,6 @@
         const excluded = splitSeatCodes(
           document.getElementById('excludeInput').value
         );
-        const activeAcc = findSavedAccount(activeUsername);
-        if (activeAcc) {
-          activeAcc.preferred_seats = preferred.slice();
-          activeAcc.excluded_seats = excluded.slice();
-        }
         const payload = {
           active_username: activeUsername,
           accounts: savedAccounts,
@@ -880,8 +925,8 @@
           default_areas: selectedAliases.length
             ? selectedAliases
             : ['2f-open', '2f-booth'],
-          preferred_seats: preferred,
-          excluded_seats: excluded,
+          global_preferred_seats: preferred,
+          global_excluded_seats: excluded,
         };
         try {
           const res = await fetch('/api/config', {
@@ -1074,9 +1119,8 @@
           showToast('请至少选择一个图书馆区域');
           return;
         }
-        const pickedAccounts = savedAccounts
-          .filter((a) => a.enabled)
-          .map((a) => a.username);
+        const enabledAccounts = savedAccounts.filter((a) => a.enabled);
+        const pickedAccounts = enabledAccounts.map((a) => a.username);
         if (!pickedAccounts.length) {
           showToast('请至少勾选 1 个参战账户');
           return;
@@ -1096,7 +1140,11 @@
             : '/api/task/book';
 
         const payload = {
-          accounts: pickedAccounts,
+          accounts: enabledAccounts.map((a) => ({
+            username: a.username,
+            preferred_seats: (a.preferred_seats || []).slice(),
+            excluded_seats: (a.excluded_seats || []).slice(),
+          })),
           date: document.getElementById('dateInput').value,
           start: document.getElementById('startSelect').value,
           end: document.getElementById('endSelect').value,
@@ -1394,9 +1442,7 @@
 
       async function init() {
         ['preferInput', 'excludeInput'].forEach((id) => {
-          document
-            .getElementById(id)
-            .addEventListener('input', schedulePrefsAutoSave);
+          document.getElementById(id).addEventListener('input', schedulePrefsAutoSave);
         });
         const areasBox = document.getElementById('areasContainer');
         if (areasBox) {
