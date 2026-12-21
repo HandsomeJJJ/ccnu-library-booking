@@ -948,18 +948,42 @@
       function formatResvStatus(status) {
         const raw = String(status || '').trim();
         if (!raw) return '未知';
-        return resvStatusMap[raw.toUpperCase()] || raw;
+        return resvStatusMap[raw.toUpperCase()] || '未知状态';
       }
 
-      // 与后端 ccnu/constants.py 中的状态集合保持一致
+      // 与后端 ccnu/core.py 中的状态集合保持一致
       const IN_USE_STATUSES = new Set(['CHECK_IN', 'LEAVE_EARLY', 'AWAY']);
       const ACTIVE_STATUSES = new Set(['RESERVE', ...IN_USE_STATUSES]);
+      const IN_USE_TONE_STATUSES = new Set([
+        'CHECK_IN', 'CHECKIN', 'SIGN_IN', 'SIGNIN', 'IN_USE', 'USING', 'USE',
+      ]);
+      const AWAY_STATUSES = new Set(['LEAVE', 'TEMP_LEAVE', 'AWAY', 'LEAVE_EARLY']);
+      const VIOLATION_STATUSES = new Set(['NO_SIGN', 'VIOLATION', 'DEFAULT', 'BREACH']);
+      const TERMINAL_STATUSES = new Set([
+        'STOP', 'STOPPED', 'FINISH', 'FINISHED', 'END', 'ENDED',
+        'COMPLETE', 'COMPLETED', 'CHECK_OUT', 'CHECKOUT', 'OVER',
+        'CANCEL', 'CANCELED', 'CANCELLED', 'TIMEOUT', 'EXPIRED', 'OVERDUE',
+      ]);
+
+      function resvStatusTone(status) {
+        const s = String(status || '').trim().toUpperCase();
+        if (s === 'RESERVE' || s === 'MAKE') return 'reserve';
+        if (AWAY_STATUSES.has(s)) return 'away';
+        if (IN_USE_TONE_STATUSES.has(s)) return 'inuse';
+        if (VIOLATION_STATUSES.has(s)) return 'violation';
+        if (TERMINAL_STATUSES.has(s)) return 'done';
+        return 'unknown';
+      }
+
+      function resvStatusBadge(status) {
+        return `<span class="resv-badge resv-badge-${resvStatusTone(status)}">${escapeHtml(formatResvStatus(status))}</span>`;
+      }
 
       function isResvInUse(item) {
         if (!item) return false;
         const status = String(item.status || '').trim().toUpperCase();
         if (IN_USE_STATUSES.has(status)) return true;
-        if (status === 'RESERVE') return false;
+        if (TERMINAL_STATUSES.has(status) || status === 'RESERVE') return false;
         return !!item.isSign;
       }
 
@@ -980,10 +1004,10 @@
             html += `
             <div class="resv-item active">
               <div class="resv-head">
-                <span>当前生效 · ${escapeHtml(c.roomName || c.location || '')} ${escapeHtml(c.seatLabel || '')}</span>
+                <span class="resv-title">当前生效 · ${escapeHtml(c.roomName || c.location || '')} ${escapeHtml(c.seatLabel || '')} ${resvStatusBadge(c.status)}</span>
                 <button class="btn btn-sm btn-danger" onclick="endReservation(${encodedArg(c.id)})">${actionLabel}</button>
               </div>
-              <div class="resv-sub">${escapeHtml(c.makeDateStr || '')} ${escapeHtml(c.makeBeginStr || '')}-${escapeHtml(c.makeEndStr || '')} · 状态: ${escapeHtml(formatResvStatus(c.status))}</div>
+              <div class="resv-sub">${escapeHtml(c.makeDateStr || '')} ${escapeHtml(c.makeBeginStr || '')}-${escapeHtml(c.makeEndStr || '')}</div>
             </div>
           `;
           } else {
@@ -993,16 +1017,14 @@
           for (const item of (data.history || []).slice(0, 4)) {
             if (data.current && item.id === data.current.id) continue;
             const status = String(item.status || '').trim().toUpperCase();
-            const canAct =
-              ACTIVE_STATUSES.has(status) ||
-              (status !== 'RESERVE' && !!item.isSign);
+            const canAct = ACTIVE_STATUSES.has(status);
             const actionLabel = isResvInUse(item) ? '结束使用' : '取消预约';
             html += `
             <div class="resv-item">
               <div class="resv-head">
                 <span>${escapeHtml(item.roomName || item.location || '')} ${escapeHtml(item.seatLabel || '')}</span>
-                <span style="display:inline-flex;align-items:center;gap:6px;">
-                  <span style="font-size:12px;color:var(--muted);">${escapeHtml(formatResvStatus(item.status))}</span>
+                <span class="resv-right">
+                  ${resvStatusBadge(item.status)}
                   ${canAct ? `<button class="btn btn-sm btn-danger" onclick="endReservation(${encodedArg(item.id)})">${actionLabel}</button>` : ''}
                 </span>
               </div>

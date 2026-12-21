@@ -59,6 +59,8 @@ RESERVATION_STATUS_MAP: Dict[str, str] = {
     "USE": "使用中",
     "LEAVE": "暂离",
     "TEMP_LEAVE": "暂离",
+    "AWAY": "暂离",
+    "LEAVE_EARLY": "暂离",
     "CANCEL": "已取消",
     "CANCELED": "已取消",
     "CANCELLED": "已取消",
@@ -69,6 +71,9 @@ RESERVATION_STATUS_MAP: Dict[str, str] = {
     "CHECK_OUT": "已结束",
     "CHECKOUT": "已结束",
     "END": "已结束",
+    "ENDED": "已结束",
+    "STOP": "已结束",
+    "STOPPED": "已结束",
     "OVER": "已结束",
     "TIMEOUT": "已超时",
     "EXPIRED": "已超时",
@@ -83,6 +88,30 @@ RESERVATION_STATUS_MAP: Dict[str, str] = {
 IN_USE_RESERVATION_STATUSES: Tuple[str, ...] = ("CHECK_IN", "LEAVE_EARLY", "AWAY")
 # 仍占用名额的有效预约状态（可被取消/结束）
 ACTIVE_RESERVATION_STATUSES: Tuple[str, ...] = ("RESERVE",) + IN_USE_RESERVATION_STATUSES
+# 已终结的状态（无论 isSign 为何都不可再操作，也不属于使用中）
+TERMINAL_RESERVATION_STATUSES: Tuple[str, ...] = (
+    "STOP",
+    "STOPPED",
+    "FINISH",
+    "FINISHED",
+    "END",
+    "ENDED",
+    "COMPLETE",
+    "COMPLETED",
+    "CHECK_OUT",
+    "CHECKOUT",
+    "OVER",
+    "CANCEL",
+    "CANCELED",
+    "CANCELLED",
+    "TIMEOUT",
+    "EXPIRED",
+    "OVERDUE",
+    "NO_SIGN",
+    "VIOLATION",
+    "DEFAULT",
+    "BREACH",
+)
 
 # ---------------------------------------------------------------------------
 # 区域定义与解析
@@ -242,7 +271,7 @@ def format_reservation_status(status: Any) -> str:
     raw = str(status or "").strip()
     if not raw:
         return "未知"
-    return RESERVATION_STATUS_MAP.get(raw.upper(), raw)
+    return RESERVATION_STATUS_MAP.get(raw.upper(), "未知状态")
 
 
 def validate_booking_time(make_date: str, start_min: int, end_min: int) -> None:
@@ -356,6 +385,8 @@ def is_reservation_in_use(cur: Any) -> bool:
     status = str(cur.get("status") or "").strip().upper()
     if status in IN_USE_RESERVATION_STATUSES:
         return True
+    if status in TERMINAL_RESERVATION_STATUSES:
+        return False
     if status == "RESERVE":
         return False
     return bool(cur.get("isSign"))

@@ -98,6 +98,9 @@ class CoreTest(unittest.TestCase):
         self.assertEqual(format_minute(-1), "现在(now)")
         self.assertEqual(format_minute(450), "07:30")
         self.assertEqual(format_reservation_status("check_in"), "使用中")
+        self.assertEqual(format_reservation_status("STOP"), "已结束")
+        self.assertEqual(format_reservation_status("AWAY"), "暂离")
+        self.assertEqual(format_reservation_status("SOMETHING_UNKNOWN"), "未知状态")
         self.assertEqual(format_reservation_status(""), "未知")
         self.assertEqual(sorted(["N100", "N20", "N3"], key=natural_sort_key), ["N3", "N20", "N100"])
 
@@ -162,6 +165,8 @@ class CoreTest(unittest.TestCase):
         self.assertTrue(is_reservation_in_use({"status": "CHECK_IN"}))
         self.assertTrue(is_reservation_in_use({"status": "OTHER", "isSign": True}))
         self.assertFalse(is_reservation_in_use({"status": "RESERVE"}))
+        self.assertFalse(is_reservation_in_use({"status": "STOP", "isSign": 1}))
+        self.assertFalse(is_reservation_in_use({"status": "CANCEL", "isSign": 1}))
         self.assertEqual(reservation_date({"makeDateStr": "2026-12-20"}), "2026-12-20")
         ms = int(dt.datetime(2026, 12, 20, 8, 0).timestamp() * 1000)
         self.assertEqual(reservation_date({"makeDate": ms}), "2026-12-20")
