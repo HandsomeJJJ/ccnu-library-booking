@@ -173,7 +173,14 @@
         }
       }
 
+      function clearPresetActive() {
+        document
+          .querySelectorAll('.preset-row .preset-pill')
+          .forEach((btn) => btn.classList.remove('active'));
+      }
+
       function onTimeChange() {
+        clearPresetActive();
         updateDurationHint();
         loadAreas();
       }
@@ -192,6 +199,8 @@
         document.getElementById('startSelect').value = isToday
           ? 'now'
           : '08:00';
+        clearPresetActive();
+        updateDurationHint();
         loadAreas();
       }
 
@@ -205,23 +214,42 @@
           .getElementById('pillTomorrow')
           .classList.toggle('active', val === tomorrowStr());
         populateTimeSelects(isToday);
+        clearPresetActive();
+        updateDurationHint();
         loadAreas();
       }
 
-      function applyPreset(dateMode, start, end) {
-        const isToday = dateMode === 'today';
-        document.getElementById('dateInput').value = isToday
-          ? todayStr()
-          : tomorrowStr();
-        document
-          .getElementById('pillToday')
-          .classList.toggle('active', isToday);
-        document
-          .getElementById('pillTomorrow')
-          .classList.toggle('active', !isToday);
+      function nextHalfHourLabel() {
+        const now = new Date();
+        let slot = Math.ceil((now.getHours() * 60 + now.getMinutes()) / 30) * 30;
+        if (slot < 450) slot = 450;
+        if (slot > 1290) slot = 1290;
+        return `${String(Math.floor(slot / 60)).padStart(2, '0')}:${String(slot % 60).padStart(2, '0')}`;
+      }
+
+      function applyPreset(start, end) {
+        const dateVal = document.getElementById('dateInput').value;
+        const isToday = dateVal === todayStr();
+        // 快捷时段只设置时间，不修改当前选择的日期
         populateTimeSelects(isToday);
-        document.getElementById('startSelect').value = start;
-        document.getElementById('endSelect').value = end;
+        let resolvedStart = start;
+        if (start === 'now' && !isToday) {
+          resolvedStart = nextHalfHourLabel();
+        }
+        const startSel = document.getElementById('startSelect');
+        const endSel = document.getElementById('endSelect');
+        if (![...startSel.options].some((o) => o.value === resolvedStart)) {
+          resolvedStart = isToday ? 'now' : '08:00';
+        }
+        startSel.value = resolvedStart;
+        endSel.value = end;
+        document.querySelectorAll('.preset-row .preset-pill').forEach((btn) => {
+          btn.classList.toggle(
+            'active',
+            btn.dataset.presetStart === start && btn.dataset.presetEnd === end
+          );
+        });
+        updateDurationHint();
         loadAreas();
       }
 
@@ -382,6 +410,42 @@
       let drawerSeats = [];
       let drawerAreaName = '';
 
+      function getSeatPickTarget() {
+        const sel = document.getElementById('seatPickTargetSelect');
+        const value = sel ? sel.value : 'global:preferred_seats';
+        if (value.startsWith('global:')) {
+          return { type: 'global', field: value.slice(7) };
+        }
+        const parts = value.split(':');
+        if (parts.length >= 3 && parts[0] === 'account') {
+          return {
+            type: 'account',
+            username: decodeURIComponent(parts[1]),
+            field: parts.slice(2).join(':'),
+          };
+        }
+        return { type: 'global', field: 'preferred_seats' };
+      }
+
+      function getSeatPickTargetLists() {
+        const target = getSeatPickTarget();
+        if (target.type === 'account') {
+          const acc = findSavedAccount(target.username);
+          return {
+            target,
+            acc,
+            preferred: (acc && acc.preferred_seats) || [],
+            excluded: (acc && acc.excluded_seats) || [],
+          };
+        }
+        return {
+          target,
+          acc: null,
+          preferred: splitSeatCodes(document.getElementById('preferInput').value),
+          excluded: splitSeatCodes(document.getElementById('excludeInput').value),
+        };
+      }
+
       function renderSeatChips() {
         const chips = document.getElementById('seatChips');
         const onlyFree = document.getElementById('onlyFreeSeatsCheck').checked;
@@ -394,12 +458,49 @@
           chips.innerHTML = '<span class="hint">该时间段暂无空闲座位</span>';
           return;
         }
+        const { preferred, excluded } = getSeatPickTargetLists();
         chips.innerHTML = list
-          .map(
-            (s) =>
-              `<button class="seat-chip ${s.free ? '' : 'taken'}" title="${s.free ? '空闲' : '已占用'}" onclick="onSeatChipClick(${encodedArg(s.label)})">${escapeHtml(s.label)}</button>`
-          )
+          .map((s) => {
+            const inPref = preferred.includes(s.label);
+            const inExcl = excluded.includes(s.label);
+            const stateClass = inPref
+              ? ' in-pref'
+              : inExcl
+                ? ' in-excl'
+                : '';
+            const stateTitle = inPref
+              ? '已在当前目标优先列表（点击移除）'
+              : inExcl
+                ? '已在当前目标排除列表（点击移除）'
+                : '点击加入当前目标列表';
+            return `<button class="seat-chip ${s.free ? '' : 'taken'}${stateClass}" title="${s.free ? '空闲' : '已占用'} · ${stateTitle}" onclick="onSeatChipClick(${encodedArg(s.label)})">${escapeHtml(s.label)}</button>`;
+          })
           .join('');
+      }
+
+      function renderSeatPickTargetOptions() {
+        const sel = document.getElementById('seatPickTargetSelect');
+        if (!sel) return;
+        const cur = sel.value || 'global:preferred_seats';
+        let html =
+          '<option value="global:preferred_seats">全局 · 优先</option>' +
+          '<option value="global:excluded_seats">全局 · 排除</option>';
+        savedAccounts.forEach((a) => {
+          const display =
+            a.label && a.label !== a.username
+              ? `${a.label} (${a.username})`
+              : a.username;
+          const key = encodeURIComponent(a.username);
+          html += `<optgroup label="${escapeHtml(display)}">
+            <option value="account:${key}:preferred_seats">${escapeHtml(display)} · 优先</option>
+            <option value="account:${key}:excluded_seats">${escapeHtml(display)} · 排除</option>
+          </optgroup>`;
+        });
+        sel.innerHTML = html;
+        if (Array.from(sel.options).some((o) => o.value === cur)) {
+          sel.value = cur;
+        }
+        renderSeatChips();
       }
 
       async function openSeatDrawer(roomId, areaName) {
@@ -564,19 +665,45 @@
       }
 
       function onSeatChipClick(label) {
-        const target =
-          document.querySelector('input[name="seatPickTarget"]:checked')
-            ?.value || 'prefer';
-        if (target === 'exclude') {
-          const input = document.getElementById('excludeInput');
-          const list = splitSeatCodes(input.value);
-          if (!list.includes(label)) list.push(label);
-          input.value = list.join(', ');
-          schedulePrefsAutoSave();
-          showToast(`已加入全局排除座位（所有账号永不选）：${label}`);
+        const target = getSeatPickTarget();
+        if (target.type === 'account') {
+          const acc = findSavedAccount(target.username);
+          if (!acc) return;
+          const field = target.field === 'excluded_seats' ? 'excluded_seats' : 'preferred_seats';
+          const list = Array.isArray(acc[field]) ? acc[field].slice() : [];
+          const existed = list.includes(label);
+          if (existed) {
+            acc[field] = list.filter((code) => code !== label);
+          } else {
+            list.push(label);
+            acc[field] = list;
+          }
+          const name = acc.label || acc.username;
+          const fieldName = field === 'excluded_seats' ? '排除' : '优先';
+          renderAccountLists();
+          setAccountPrefsHint(acc.username, '保存中...');
+          scheduleAccountPrefsSave(acc.username);
+          showToast(
+            existed
+              ? `已从 ${name} 的${fieldName}座位移除：${label}`
+              : `已加入 ${name} 的${fieldName}座位：${label}`
+          );
           return;
         }
-        addPreferredSeat(label);
+        const isExclude = target.field === 'excluded_seats';
+        const input = document.getElementById(isExclude ? 'excludeInput' : 'preferInput');
+        const list = splitSeatCodes(input.value);
+        const existed = list.includes(label);
+        const next = existed ? list.filter((code) => code !== label) : list.concat(label);
+        input.value = next.join(', ');
+        schedulePrefsAutoSave();
+        renderSeatChips();
+        const fieldName = isExclude ? '全局排除（所有账号永不选）' : '全局优先/备选';
+        showToast(
+          existed
+            ? `已从${fieldName}座位移除：${label}`
+            : `已加入${fieldName}座位：${label}`
+        );
       }
 
       function addPreferredSeat(label) {
@@ -588,6 +715,27 @@
         showToast(`已加入全局优先/备选座位：${label}`);
       }
 
+      function removeAccountPrefSeat(idx, field, label) {
+        const acc = savedAccounts[idx];
+        if (!acc) return;
+        acc[field] = (acc[field] || []).filter((code) => code !== label);
+        renderAccountLists();
+        setAccountPrefsHint(acc.username, '保存中...');
+        scheduleAccountPrefsSave(acc.username);
+        showToast(`已从 ${acc.label || acc.username} 移除：${label}`);
+      }
+
+      function accountPrefTagsHtml(acc, idx, field, tone) {
+        const list = acc[field] || [];
+        if (!list.length) return '';
+        return `<div class="acct-pref-tags">${list
+          .map(
+            (code) =>
+              `<span class="pref-tag pref-tag-${tone}">${escapeHtml(code)}<button type="button" title="移除" onclick="removeAccountPrefSeat(${idx}, '${field}', ${encodedArg(code)})">×</button></span>`
+          )
+          .join('')}</div>`;
+      }
+
       function renderAccountLists() {
         const checkBox = document.getElementById('accountCheckList');
         const manageBox = document.getElementById('accountsManageList');
@@ -596,6 +744,8 @@
             '<span class="hint" style="margin:0;">暂无已保存账户，请点击右上角「+ 管理账户」添加</span>';
           manageBox.innerHTML =
             '<div class="hint" style="margin:0;">暂无已保存账户，请在下方填写学号和密码添加</div>';
+          renderAccountMenu();
+          renderSeatPickTargetOptions();
           return;
         }
         checkBox.innerHTML = savedAccounts
@@ -621,6 +771,7 @@
                   oninput="onAccountPrefsInput(${idx}, 'preferred_seats', this.value)"
                 />
               </div>
+              ${accountPrefTagsHtml(a, idx, 'preferred_seats', 'pref')}
               <div class="acct-pref-row">
                 <label style="color: var(--red)">排除</label>
                 <input
@@ -633,7 +784,8 @@
                   oninput="onAccountPrefsInput(${idx}, 'excluded_seats', this.value)"
                 />
               </div>
-              <div class="acct-pref-hint" data-username="${escapeHtml(a.username)}">自动保存到该账户</div>
+              ${accountPrefTagsHtml(a, idx, 'excluded_seats', 'excl')}
+              <div class="acct-pref-hint" data-username="${escapeHtml(a.username)}">自动保存到该账户；可输入，也可在上方座位列表选择该账号后点选座位号</div>
             </div>
           `
               : '';
@@ -662,6 +814,7 @@
           )
           .join('');
         renderAccountMenu();
+        renderSeatPickTargetOptions();
       }
 
       function renderAccountMenu() {

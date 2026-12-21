@@ -14,8 +14,8 @@
         <div>
           <h1>华师图书馆 · 座位预约助手</h1>
           <p>
-            支持主馆图书馆（本部）与南湖分馆 ·
-            抢座；你才是真正的CCNU主理人！！！
+            我只是预约图书馆的神 ·
+            你才是真正的CCNU主理人！！！
           </p>
         </div>
       </div>
@@ -95,46 +95,46 @@
               >
             </div>
 
-            <div class="row">
-              <span style="font-size: 12px; color: var(--muted)"
-                >快捷时段：</span
-              >
+            <div class="row preset-row">
+              <span class="preset-label">快捷时段：</span>
               <button
                 class="preset-pill"
-                onclick="applyPreset('tomorrow', '07:30', '22:00')"
+                data-preset-start="10:30"
+                data-preset-end="22:00"
+                onclick="applyPreset('10:30', '22:00')"
               >
-                明天全天 07:30-22:00
+                10:30-22:00
               </button>
               <button
                 class="preset-pill"
-                onclick="applyPreset('tomorrow', '08:00', '22:00')"
+                data-preset-start="14:00"
+                data-preset-end="22:00"
+                onclick="applyPreset('14:00', '22:00')"
               >
-                明天 08:00-22:00
+                14:00-22:00
               </button>
               <button
                 class="preset-pill"
-                onclick="applyPreset('tomorrow', '07:30', '12:00')"
+                data-preset-start="09:00"
+                data-preset-end="12:00"
+                onclick="applyPreset('09:00', '12:00')"
               >
-                明天上午
+                09:00-12:00
               </button>
               <button
                 class="preset-pill"
-                onclick="applyPreset('tomorrow', '08:00', '14:00')"
+                data-preset-start="now"
+                data-preset-end="22:00"
+                title="今天从当前时间开始；未来日期自动取下一个半小时时段"
+                onclick="applyPreset('now', '22:00')"
               >
-                明天 08:00-14:00
-              </button>
-              <button
-                class="preset-pill"
-                onclick="applyPreset('today', 'now', '22:00')"
-              >
-                今天现在-22:00
+                现在-22:00
               </button>
             </div>
             <div class="hint" style="margin-top: 10px">
               开放 07:30-22:00，步长 30 分钟，单次最长 14.5 小时；次日座位每天
-              18:00 开放预约。页面会在 18:00
-              自动刷新空位；定时抢座请提前启动（17:59:30 自动登录预热，18:00:00
-              准点发请求）。
+              18:00 开放预约。<br>页面在 18:00
+              自动刷新；定时抢座请提前启动（17:59:30 自动登录预热）。
             </div>
           </div>
 
@@ -308,42 +308,27 @@
                   flex-wrap: wrap;
                 "
               >
-                <span>点击任意座位号即可加入上方全局列表：</span>
+                <span>点击座位号即可添加 / 移除所选目标：</span>
                 <span
-                  style="display: inline-flex; gap: 10px; align-items: center"
+                  style="display: inline-flex; gap: 6px; align-items: center"
                 >
                   <label
-                    style="
-                      display: inline-flex;
-                      align-items: center;
-                      gap: 4px;
-                      cursor: pointer;
-                      margin: 0;
-                      font-weight: 500;
-                    "
+                    for="seatPickTargetSelect"
+                    style="margin: 0; font-weight: 600; white-space: nowrap"
+                    >选择目标</label
                   >
-                    <input
-                      type="radio"
-                      name="seatPickTarget"
-                      value="prefer"
-                      checked
-                    />
-                    加入全局优先
-                  </label>
-                  <label
-                    style="
-                      display: inline-flex;
-                      align-items: center;
-                      gap: 4px;
-                      cursor: pointer;
-                      margin: 0;
-                      font-weight: 500;
-                      color: var(--red);
-                    "
+                  <select
+                    id="seatPickTargetSelect"
+                    onchange="renderSeatChips()"
+                    style="width: auto; max-width: 230px; padding: 4px 8px; font-size: 12px"
                   >
-                    <input type="radio" name="seatPickTarget" value="exclude" />
-                    加入全局排除
-                  </label>
+                    <option value="global:preferred_seats">
+                      全局 · 优先
+                    </option>
+                    <option value="global:excluded_seats">
+                      全局 · 排除
+                    </option>
+                  </select>
                 </span>
               </div>
               <div id="seatChips" class="seat-chips"></div>

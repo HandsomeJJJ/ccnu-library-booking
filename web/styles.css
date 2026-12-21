@@ -303,8 +303,21 @@
         color: #fff;
       }
 
+      .preset-row {
+        flex-wrap: nowrap;
+        gap: 6px;
+        overflow-x: auto;
+        padding-bottom: 2px;
+        scrollbar-width: thin;
+      }
+      .preset-label {
+        font-size: 12px;
+        color: var(--muted);
+        white-space: nowrap;
+        flex-shrink: 0;
+      }
       .preset-pill {
-        padding: 4px 10px;
+        padding: 4px 9px;
         border-radius: 999px;
         border: 1px solid #e2e8f0;
         background: #f8fafc;
@@ -312,6 +325,8 @@
         color: #334155;
         cursor: pointer;
         transition: all 0.15s;
+        white-space: nowrap;
+        flex-shrink: 0;
       }
 
       .preset-pill:hover,
@@ -691,6 +706,19 @@
         background: #e2e8f0;
       }
 
+      .seat-chip.in-pref {
+        border-color: var(--primary);
+        background: var(--primary-soft);
+        color: var(--primary);
+      }
+
+      .seat-chip.in-excl {
+        border-color: var(--red);
+        background: var(--red-soft);
+        color: var(--red);
+        text-decoration: line-through;
+      }
+
       .legend-dot {
         width: 10px;
         height: 10px;
@@ -947,6 +975,47 @@
         font-size: 11px;
         color: var(--muted);
         line-height: 1.2;
+      }
+      .acct-pref-tags {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px;
+        padding-left: 42px;
+      }
+      .pref-tag {
+        display: inline-flex;
+        align-items: center;
+        gap: 3px;
+        padding: 1px 6px;
+        border-radius: 999px;
+        border: 1px solid transparent;
+        font-size: 11px;
+        font-weight: 700;
+        line-height: 1.5;
+      }
+      .pref-tag-pref {
+        color: var(--primary);
+        background: var(--primary-soft);
+        border-color: #bfdbfe;
+      }
+      .pref-tag-excl {
+        color: var(--red);
+        background: var(--red-soft);
+        border-color: #fecaca;
+        text-decoration: line-through;
+      }
+      .pref-tag button {
+        border: none;
+        background: transparent;
+        color: inherit;
+        cursor: pointer;
+        padding: 0 1px;
+        font-size: 12px;
+        font-weight: 800;
+        line-height: 1;
+      }
+      .pref-tag button:hover {
+        opacity: 0.7;
       }
       .acct-manage-list {
         display: flex;
