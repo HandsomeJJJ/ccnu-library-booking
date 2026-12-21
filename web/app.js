@@ -144,35 +144,6 @@
           : '22:00';
       }
 
-      function parseHHMM(s) {
-        const m = /^(\d{1,2}):(\d{2})$/.exec(String(s || ''));
-        return m ? parseInt(m[1], 10) * 60 + parseInt(m[2], 10) : null;
-      }
-
-      function updateDurationHint() {
-        const start = document.getElementById('startSelect').value;
-        const end = document.getElementById('endSelect').value;
-        const hint = document.getElementById('durationHint');
-        if (!hint) return;
-        if (start === 'now') {
-          hint.textContent = '预约时长：从现在起至所选结束时间';
-          hint.style.color = '';
-        } else {
-          const a = parseHHMM(start),
-            b = parseHHMM(end);
-          if (a !== null && b !== null && b > a) {
-            const mins = b - a;
-            const h = Math.floor(mins / 60),
-              m = mins % 60;
-            hint.textContent = `预约时长：${h} 小时${m ? ' ' + m + ' 分钟' : ''}（${mins} 分钟）`;
-            hint.style.color = mins > 870 ? 'var(--red)' : '';
-          } else {
-            hint.textContent = '预约时长：结束时间需晚于开始时间';
-            hint.style.color = 'var(--red)';
-          }
-        }
-      }
-
       function clearPresetActive() {
         document
           .querySelectorAll('.preset-row .preset-pill')
@@ -181,7 +152,6 @@
 
       function onTimeChange() {
         clearPresetActive();
-        updateDurationHint();
         loadAreas();
       }
 
@@ -200,7 +170,6 @@
           ? 'now'
           : '08:00';
         clearPresetActive();
-        updateDurationHint();
         loadAreas();
       }
 
@@ -215,7 +184,6 @@
           .classList.toggle('active', val === tomorrowStr());
         populateTimeSelects(isToday);
         clearPresetActive();
-        updateDurationHint();
         loadAreas();
       }
 
@@ -249,7 +217,6 @@
             btn.dataset.presetStart === start && btn.dataset.presetEnd === end
           );
         });
-        updateDurationHint();
         loadAreas();
       }
 
@@ -269,16 +236,15 @@
       }
 
       function switchCampus(campus) {
-        currentCampus = campus;
-        document
-          .getElementById('campusNanhu')
-          .classList.toggle('active', campus === 'nanhu');
-        document
-          .getElementById('campusMain')
-          .classList.toggle('active', campus === 'main');
-        document
-          .getElementById('campusAll')
-          .classList.toggle('active', campus === 'all');
+        currentCampus = campus === 'main' ? 'main' : 'nanhu';
+        const nanhuBtn = document.getElementById('campusNanhu');
+        const mainBtn = document.getElementById('campusMain');
+        if (nanhuBtn) {
+          nanhuBtn.classList.toggle('active', currentCampus === 'nanhu');
+        }
+        if (mainBtn) {
+          mainBtn.classList.toggle('active', currentCampus === 'main');
+        }
         renderAreas();
       }
 
@@ -295,7 +261,7 @@
             const area = byAlias[alias];
             let label = alias;
             if (area) {
-              const prefix = area.campus === 'main' ? '主馆·' : '南湖·';
+              const prefix = area.campus === 'main' ? '本部·' : '南湖·';
               label =
                 prefix + area.name.replace('南湖分馆', '').replace('南湖', '');
             }
@@ -308,13 +274,12 @@
       function renderAreas() {
         renderPriorityQueue();
         const box = document.getElementById('areasContainer');
-        const visibleAreas =
-          currentCampus === 'all'
-            ? allAreas
-            : allAreas.filter((a) => (a.campus || 'nanhu') === currentCampus);
+        const visibleAreas = allAreas.filter(
+          (a) => (a.campus || 'nanhu') === currentCampus
+        );
         if (!visibleAreas.length) {
           box.innerHTML = '<div class="hint">暂无区域数据</div>';
-          renderFloorNav([], []);
+          renderFloorNav([]);
           return;
         }
         const floors = [];
@@ -352,18 +317,15 @@
           html += '</div></div>';
         });
         box.innerHTML = html;
-        renderFloorNav(floors, visibleAreas);
+        renderFloorNav(floors);
       }
 
       let floorList = [];
       let activeFloorIndex = 0;
 
-      function floorShortLabel(floor, campus) {
+      function floorShortLabel(floor) {
         const m = String(floor || '').match(/([一二三四五六七八九十]+楼)/);
-        const short = m ? m[1] : String(floor || '');
-        if (currentCampus === 'all')
-          return `${campus === 'main' ? '本部' : '南湖'}·${short}`;
-        return short;
+        return m ? m[1] : String(floor || '');
       }
 
       function updateFloorNavActive() {
@@ -374,7 +336,7 @@
         });
       }
 
-      function renderFloorNav(floors, visibleAreas) {
+      function renderFloorNav(floors) {
         const nav = document.getElementById('floorNav');
         if (!nav) return;
         floorList = (floors || []).slice();
@@ -385,8 +347,7 @@
         activeFloorIndex = 0;
         nav.innerHTML = floorList
           .map((fl, i) => {
-            const sample = visibleAreas.find((a) => a.floor === fl);
-            return `<button type="button" class="floor-btn ${i === 0 ? 'active' : ''}" onclick="jumpToFloor(${i})">${escapeHtml(floorShortLabel(fl, sample ? sample.campus : 'nanhu'))}</button>`;
+            return `<button type="button" class="floor-btn ${i === 0 ? 'active' : ''}" onclick="jumpToFloor(${i})">${escapeHtml(floorShortLabel(fl))}</button>`;
           })
           .join('');
       }
@@ -461,8 +422,8 @@
         const { preferred, excluded } = getSeatPickTargetLists();
         chips.innerHTML = list
           .map((s) => {
-            const inPref = preferred.includes(s.label);
-            const inExcl = excluded.includes(s.label);
+            const inPref = includesSeatCode(preferred, s.label);
+            const inExcl = includesSeatCode(excluded, s.label);
             const stateClass = inPref
               ? ' in-pref'
               : inExcl
@@ -552,6 +513,17 @@
           .split(/[,，\s]+/)
           .map((s) => s.trim())
           .filter(Boolean);
+      }
+
+      function seatCodeIndex(list, label) {
+        const target = String(label || '').trim().toUpperCase();
+        return (list || []).findIndex(
+          (code) => String(code || '').trim().toUpperCase() === target
+        );
+      }
+
+      function includesSeatCode(list, label) {
+        return seatCodeIndex(list, label) >= 0;
       }
 
       function normalizeAccounts(list) {
@@ -671,9 +643,11 @@
           if (!acc) return;
           const field = target.field === 'excluded_seats' ? 'excluded_seats' : 'preferred_seats';
           const list = Array.isArray(acc[field]) ? acc[field].slice() : [];
-          const existed = list.includes(label);
+          const pos = seatCodeIndex(list, label);
+          const existed = pos >= 0;
           if (existed) {
-            acc[field] = list.filter((code) => code !== label);
+            list.splice(pos, 1);
+            acc[field] = list;
           } else {
             list.push(label);
             acc[field] = list;
@@ -693,8 +667,9 @@
         const isExclude = target.field === 'excluded_seats';
         const input = document.getElementById(isExclude ? 'excludeInput' : 'preferInput');
         const list = splitSeatCodes(input.value);
-        const existed = list.includes(label);
-        const next = existed ? list.filter((code) => code !== label) : list.concat(label);
+        const pos = seatCodeIndex(list, label);
+        const existed = pos >= 0;
+        const next = existed ? list.filter((_, i) => i !== pos) : list.concat(label);
         input.value = next.join(', ');
         schedulePrefsAutoSave();
         renderSeatChips();
@@ -709,7 +684,7 @@
       function addPreferredSeat(label) {
         const input = document.getElementById('preferInput');
         const list = splitSeatCodes(input.value);
-        if (!list.includes(label)) list.push(label);
+        if (!includesSeatCode(list, label)) list.push(label);
         input.value = list.join(', ');
         schedulePrefsAutoSave();
         showToast(`已加入全局优先/备选座位：${label}`);
@@ -718,7 +693,10 @@
       function removeAccountPrefSeat(idx, field, label) {
         const acc = savedAccounts[idx];
         if (!acc) return;
-        acc[field] = (acc[field] || []).filter((code) => code !== label);
+        const list = Array.isArray(acc[field]) ? acc[field].slice() : [];
+        const pos = seatCodeIndex(list, label);
+        if (pos >= 0) list.splice(pos, 1);
+        acc[field] = list;
         renderAccountLists();
         setAccountPrefsHint(acc.username, '保存中...');
         scheduleAccountPrefsSave(acc.username);
@@ -890,10 +868,15 @@
           badge.textContent = `${u.fullName || u.label || ''} (${u.username || username}) ▾`;
           renderAccountMenu();
           showToast(`已切换当前账户：${u.fullName || u.label || username}`);
-          await refreshAll();
         } catch (e) {
           badge.textContent = prevText;
           showToast('切换账户失败: ' + e.message);
+          return;
+        }
+        try {
+          await refreshAll();
+        } catch (e) {
+          showToast('账户已切换，但刷新数据失败: ' + e.message);
         }
       }
 
@@ -1025,6 +1008,7 @@
       }
 
       async function removeAccount(idx) {
+        const removed = savedAccounts[idx];
         if (editingAccountIndex !== null) {
           if (editingAccountIndex === idx) {
             resetEditAccountForm();
@@ -1033,6 +1017,10 @@
           }
         }
         savedAccounts.splice(idx, 1);
+        if (removed && activeUsername === removed.username) {
+          const next = savedAccounts.find((a) => a.enabled) || savedAccounts[0];
+          activeUsername = next ? next.username : '';
+        }
         renderAccountLists();
         await saveConfig(false);
       }
@@ -1113,7 +1101,6 @@
           document.getElementById('dateInput').value || tomorrowStr();
         const start = document.getElementById('startSelect').value || '08:00';
         const end = document.getElementById('endSelect').value || '22:00';
-        updateDurationHint();
         try {
           const res = await fetch(
             `/api/areas?date=${encodeURIComponent(date)}&start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`

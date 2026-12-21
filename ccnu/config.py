@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import json
 import os
 import tempfile
@@ -12,6 +13,15 @@ from typing import Any, Dict, List, Optional, Set
 # 配置文件位于项目根目录（本模块在 ccnu/ 下）
 CONFIG_PATH = Path(__file__).resolve().parent.parent / "config.json"
 _WRITE_LOCK = threading.RLock()
+
+
+def _locked_write(fn):
+    """串行化读-改-写操作，避免自动保存并发时互相覆盖配置。"""
+    @functools.wraps(fn)
+    def wrapper(*args, **kwargs):
+        with _WRITE_LOCK:
+            return fn(*args, **kwargs)
+    return wrapper
 
 
 def _resolve_path(path: Optional[Path]) -> Path:
@@ -172,6 +182,7 @@ def load_gui_config(path: Optional[Path] = None) -> Dict[str, Any]:
     }
 
 
+@_locked_write
 def save_gui_config(data: Dict[str, Any], path: Optional[Path] = None) -> Dict[str, Any]:
     """保存 GUI 提交的配置，返回规范化后的完整配置。"""
     cur = load_gui_config(path)
@@ -240,6 +251,7 @@ def save_gui_config(data: Dict[str, Any], path: Optional[Path] = None) -> Dict[s
     return new_cfg
 
 
+@_locked_write
 def update_account_prefs(
     username: str,
     preferred_seats: Any,
@@ -276,6 +288,7 @@ def update_account_prefs(
     return new_cfg
 
 
+@_locked_write
 def update_global_prefs(
     preferred_seats: Any,
     excluded_seats: Any,
@@ -291,6 +304,7 @@ def update_global_prefs(
     return new_cfg
 
 
+@_locked_write
 def activate_account(username: str, path: Optional[Path] = None) -> Dict[str, Any]:
     """将指定账户同步为配置中的主账户（镜像其偏好），返回该账户。"""
     cfg = load_gui_config(path)

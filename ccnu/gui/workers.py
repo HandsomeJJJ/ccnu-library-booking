@@ -582,15 +582,27 @@ class BookingWorkerMixin:
             free_seats = filter_excluded_seats(free_seats, excluded)
             return [s for s in free_seats if str(s.get("id")) not in tried_seat_ids]
 
-        # 第一优先：跨区域全局查找优先/备选座位号（按优先列表顺序）
-        if pref_up:
-            for area in preferred_areas or []:
-                candidates = _fetch_candidates(area)
-                if not candidates:
-                    continue
-                by_label = {str(s.get("label", "")).strip().upper(): s for s in candidates}
-                for pref in pref_up:
-                    hit = by_label.get(pref)
+        # 第一优先：严格按优先列表顺序逐个座位号跨区域查找
+        # （账号自己的优先座位在前，全局优先在后；不会被区域遍历顺序打乱）
+        if pref_up and preferred_areas:
+            candidates_by_room: Dict[str, Optional[Dict[str, Dict[str, Any]]]] = {}
+
+            def _area_label_map(area: AreaInfo) -> Dict[str, Dict[str, Any]]:
+                if area.room_id not in candidates_by_room:
+                    candidates = _fetch_candidates(area)
+                    candidates_by_room[area.room_id] = (
+                        {
+                            str(s.get("label", "")).strip().upper(): s
+                            for s in candidates
+                        }
+                        if candidates
+                        else None
+                    )
+                return candidates_by_room[area.room_id] or {}
+
+            for pref in pref_up:
+                for area in preferred_areas:
+                    hit = _area_label_map(area).get(pref)
                     if hit is not None:
                         return area, hit
 
@@ -659,12 +671,23 @@ class BookingWorkerMixin:
             pairs.sort(key=lambda item: (item[0], item[1], item[2]))
             return pairs or None
 
-        if pref_up:
-            for area in preferred_areas or []:
+        if pref_up and preferred_areas:
+            best: Optional[
+                Tuple[Tuple[int, int, int, str], AreaInfo, Dict[str, Any], Dict[str, Any], str]
+            ] = None
+            for area_idx, area in enumerate(preferred_areas):
                 pairs = _fetch_pairs(area)
-                if pairs and pairs[0][0] < len(pref_up):
-                    _, _, _, s1, s2, key = pairs[0]
-                    return area, s1, s2, key
+                if not pairs:
+                    continue
+                for pref_rank, num, lbl, s1, s2, key in pairs:
+                    if pref_rank >= len(pref_up):
+                        continue
+                    # 全局比较优先座位号顺序，避免先遍历到的区域里的全局优先压过其他区域的账号优先
+                    rank_key = (pref_rank, area_idx, num, lbl)
+                    if best is None or rank_key < best[0]:
+                        best = (rank_key, area, s1, s2, key)
+            if best is not None:
+                return best[1], best[2], best[3], best[4]
         for area in areas:
             pairs = _fetch_pairs(area)
             if pairs:

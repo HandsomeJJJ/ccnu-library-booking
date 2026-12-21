@@ -152,6 +152,25 @@
         gap: 8px;
       }
 
+      .campus-header {
+        flex-wrap: wrap;
+      }
+
+      .campus-title-row {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        flex-wrap: wrap;
+        min-width: 0;
+      }
+
+      .campus-switch {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        flex-wrap: nowrap;
+      }
+
       .step-badge {
         width: 22px;
         height: 22px;

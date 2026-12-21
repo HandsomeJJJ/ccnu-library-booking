@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import datetime as dt
 import json
+import re
 import tempfile
 import threading
 import time
@@ -565,6 +566,136 @@ class ManagerTest(unittest.TestCase):
         self.assertEqual(state["tasks"]["watch"]["status"], "success")
         logs = "\n".join(l["msg"] for l in state["logs"])
         self.assertIn("南湖一楼静音自习间区域 自习间-5", logs)
+
+    def test_preferred_seat_order_across_areas(self) -> None:
+        open_area = resolve_areas(["2f-open"])[0]
+        quiet_area = resolve_areas(["1f-quiet"])[0]
+        booth_area = resolve_areas(["2f-booth"])[0]
+        config.save_gui_config(
+            {
+                "active_username": "u1",
+                "campus": "nanhu",
+                "default_areas": ["2f-open"],
+                "accounts": [{
+                    "username": "u1", "password": "p1", "label": "主号",
+                    "enabled": True,
+                    "preferred_seats": ["自习间-1", "K2063"],
+                    "excluded_seats": [],
+                }],
+            },
+            self.cfg_path,
+        )
+
+        class CrossAreaFake(FakeClient):
+            def __init__(self) -> None:
+                super().__init__()
+                self.layouts = {
+                    quiet_area.room_id: [
+                        {"id": "q1", "label": "自习间-1"},
+                        {"id": "q2", "label": "自习间-2"},
+                    ],
+                    booth_area.room_id: [{"id": "b1", "label": "K2063"}],
+                    open_area.room_id: [{"id": "o1", "label": "N2001"}],
+                }
+                # 账号首选「自习间-1」被占；全局优先「自习间-2」空闲；
+                # 账号次选「K2063」也空闲，应按账号优先顺序先选 K2063。
+                self.free_by_room = {
+                    quiet_area.room_id: [{"id": "q2", "label": "自习间-2"}],
+                    booth_area.room_id: [{"id": "b1", "label": "K2063"}],
+                    open_area.room_id: [{"id": "o1", "label": "N2001"}],
+                }
+
+            def get_all_seats(self, room_id, timeout=None):
+                return list(self.layouts.get(room_id, []))
+
+            def get_free_seats(self, room_id, *args, **kwargs):
+                return list(self.free_by_room.get(room_id, []))
+
+        fake = CrossAreaFake()
+        self._use(fake)
+        self.manager.start_booking_task(
+            {
+                "date": tomorrow_str(), "start": "08:00", "end": "22:00",
+                "areas": ["2f-open"], "prefer": ["自习间-2"],
+                "dry_run": False, "total_duration": 5, "interval": 0.02,
+            }
+        )
+        state = self._wait()
+        self.assertEqual(state["tasks"]["book"]["status"], "success")
+        self.assertEqual(fake.book_calls[0][0], "b1")
+
+    def test_consecutive_preferred_pair_order_across_areas(self) -> None:
+        open_area = resolve_areas(["2f-open"])[0]
+        quiet_area = resolve_areas(["1f-quiet"])[0]
+        booth_area = resolve_areas(["2f-booth"])[0]
+        config.save_gui_config(
+            {
+                "active_username": "u1",
+                "campus": "nanhu",
+                "default_areas": ["2f-open"],
+                "accounts": [
+                    {"username": "u1", "password": "p1", "label": "主号",
+                     "enabled": True, "preferred_seats": ["Q2001", "K2063"], "excluded_seats": []},
+                    {"username": "u2", "password": "p2", "label": "二号",
+                     "enabled": True, "preferred_seats": [], "excluded_seats": []},
+                ],
+            },
+            self.cfg_path,
+        )
+
+        class PairAreaFake(FakeClient):
+            def __init__(self) -> None:
+                super().__init__()
+                self.layouts = {
+                    quiet_area.room_id: [
+                        {"id": "q1", "label": "Q2001"},
+                        {"id": "q3", "label": "Q3001"},
+                        {"id": "q4", "label": "Q3002"},
+                    ],
+                    booth_area.room_id: [
+                        {"id": "k1", "label": "K2063"},
+                        {"id": "k2", "label": "K2064"},
+                    ],
+                    open_area.room_id: [
+                        {"id": "o1", "label": "N2001"},
+                        {"id": "o2", "label": "N2002"},
+                    ],
+                }
+                # 账号首选 Q2001 被占；全局优先 Q3001+Q3002 空闲；
+                # 账号次选 K2063+K2064 也空闲，应先选账号自己的连号。
+                self.free_by_room = {
+                    quiet_area.room_id: [
+                        {"id": "q3", "label": "Q3001"},
+                        {"id": "q4", "label": "Q3002"},
+                    ],
+                    booth_area.room_id: list(self.layouts[booth_area.room_id]),
+                    open_area.room_id: list(self.layouts[open_area.room_id]),
+                }
+
+            def get_all_seats(self, room_id, timeout=None):
+                return list(self.layouts.get(room_id, []))
+
+            def get_free_seats(self, room_id, *args, **kwargs):
+                return list(self.free_by_room.get(room_id, []))
+
+        fake1, fake2 = PairAreaFake(), PairAreaFake()
+        fake1.user_info = {"username": "u1", "fullName": "主号"}
+        fake2.user_info = {"username": "u2", "fullName": "二号"}
+        by_user = {"u1": fake1, "u2": fake2}
+        self.manager.login_shared_client = (
+            lambda username, password, force_relogin=False, failed_token=None: by_user[username]
+        )
+        self.manager.start_booking_task(
+            {
+                "date": tomorrow_str(), "start": "08:00", "end": "22:00",
+                "areas": ["2f-open"], "prefer": ["Q3001"],
+                "accounts": ["u1", "u2"], "consecutive": True,
+                "dry_run": False, "total_duration": 5, "interval": 0.02,
+            }
+        )
+        state = self._wait()
+        self.assertEqual(state["tasks"]["book"]["status"], "success")
+        self.assertEqual([fake1.book_calls[0][0], fake2.book_calls[0][0]], ["k1", "k2"])
 
     def test_watch_limits_and_replacement(self) -> None:
         fake = FakeClient(free_seats=[{"id": "s1", "label": "N2001"}])
@@ -1131,9 +1262,54 @@ class ServerTest(unittest.TestCase):
         self.assertIn("现在-22:00", html)
         self.assertNotIn("明天全天", html)
         self.assertIn("nextHalfHourLabel", js)
+        self.assertIn("本部图书馆", html)
+        self.assertIn("点击看座位号，优选和排除座位", html)
+        self.assertNotIn("全部校区", html)
+        self.assertNotIn("campusAll", js)
         status, _, body = self._req("/static/%2e%2e/config.json")
         self.assertEqual(status, 404)
         self.assertFalse(json.loads(body.decode())["ok"])
+
+    def test_frontend_references_consistency(self) -> None:
+        """前端引用的函数、DOM id 与事件处理器必须真实存在，防止删改后残留失效调用。"""
+        web = Path(__file__).resolve().parent.parent / "web"
+        html = (web / "index.html").read_text(encoding="utf-8")
+        js = (web / "app.js").read_text(encoding="utf-8")
+
+        ids_html = set(re.findall(r'(?<![\w-])id=["\']([^"\']+)["\']', html))
+        ids_js = set(re.findall(r"getElementById\(['\"]([^'\"]+)['\"]\)", js))
+        self.assertEqual(sorted(ids_js - ids_html), [])
+
+        funcs = set(re.findall(r"(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*\(", js))
+        arrow_consts = set(re.findall(
+            r"(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?"
+            r"(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>",
+            js,
+        ))
+        builtins = {
+            "if", "for", "while", "switch", "catch", "function", "return", "typeof",
+            "new", "await", "async", "var", "parseInt", "parseFloat", "String", "Number",
+            "Array", "Object", "JSON", "Math", "Date", "Set", "Map", "Promise", "Error",
+            "encodeURIComponent", "decodeURIComponent", "fetch", "setTimeout", "clearTimeout",
+            "setInterval", "clearInterval", "confirm", "alert", "isNaN", "Boolean", "RegExp",
+            "console", "requestAnimationFrame", "AudioContext", "document", "window",
+            "stopPropagation",
+        }
+        defined = funcs | arrow_consts | builtins
+
+        handlers = re.findall(
+            r'on(?:click|change|input|submit)\s*=\s*"([^"]+)"', html + "\n" + js
+        )
+        missing_handlers = sorted({
+            name
+            for handler in handlers
+            for name in re.findall(r"([A-Za-z_$][\w$]*)\s*\(", handler)
+            if name not in defined
+        })
+        self.assertEqual(missing_handlers, [])
+
+        called = set(re.findall(r"(?<![\w$.'\"])([A-Za-z_$][\w$]*)\s*\(", js))
+        self.assertEqual(sorted(called - defined), [])
 
     def test_api_routes(self) -> None:
         status, _, body = self._req("/api/config")

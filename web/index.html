@@ -89,12 +89,6 @@
               </div>
             </div>
 
-            <div class="row" style="margin-bottom: 10px">
-              <span class="hint" id="durationHint" style="margin: 0"
-                >预约时长：--</span
-              >
-            </div>
-
             <div class="row preset-row">
               <span class="preset-label">快捷时段：</span>
               <button
@@ -140,10 +134,28 @@
 
           <!-- 步骤 2：校区与区域选择 -->
           <div class="card">
-            <div class="card-header">
-              <h2 class="card-title">
-                <span class="step-badge">2</span> 选择校区与区域（按顺序优先）
-              </h2>
+            <div class="card-header campus-header">
+              <div class="campus-title-row">
+                <h2 class="card-title">
+                  <span class="step-badge">2</span> 选择校区与区域（按顺序优先）
+                </h2>
+                <div class="campus-switch">
+                  <button
+                    class="pill active"
+                    id="campusNanhu"
+                    onclick="switchCampus('nanhu')"
+                  >
+                    南湖分馆
+                  </button>
+                  <button
+                    class="pill"
+                    id="campusMain"
+                    onclick="switchCampus('main')"
+                  >
+                    本部图书馆
+                  </button>
+                </div>
+              </div>
               <div class="row">
                 <button class="btn btn-sm" onclick="clearSelectedAreas()">
                   清空
@@ -154,24 +166,8 @@
               </div>
             </div>
 
-            <div class="pill-group" style="margin-bottom: 10px">
-              <button
-                class="pill active"
-                id="campusNanhu"
-                onclick="switchCampus('nanhu')"
-              >
-                南湖分馆
-              </button>
-              <button
-                class="pill"
-                id="campusMain"
-                onclick="switchCampus('main')"
-              >
-                主馆图书馆（本部）
-              </button>
-              <button class="pill" id="campusAll" onclick="switchCampus('all')">
-                全部校区
-              </button>
+            <div class="hint" style="margin: 0 0 10px">
+              点击看座位号，优选和排除座位
             </div>
 
             <div class="queue-bar" id="priorityQueueBar">
